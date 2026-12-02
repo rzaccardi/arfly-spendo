@@ -100,6 +100,54 @@ export async function upsertTransaction(
   return { outcome: 'inserted', id: inserted!.id };
 }
 
+/**
+ * Fintable is the source of truth for which accounts a workspace exposes. Accounts that the
+ * provider no longer returns (unlinked bank, removed sandbox/Plaid test items) are deleted
+ * locally together with their balances and transactions (FK cascade).
+ * Guard: an empty provider list is treated as suspicious and never prunes anything.
+ */
+export async function pruneMissingAccounts(
+  db: Db,
+  connection: { id: string; tenantId: string },
+  providerExternalIds: string[],
+  jobId: string,
+): Promise<{ removed: { id: string; externalAccountId: string; name: string }[] }> {
+  if (providerExternalIds.length === 0) return { removed: [] };
+  const seen = new Set(providerExternalIds);
+  const local = await db
+    .select({
+      id: bankAccounts.id,
+      externalAccountId: bankAccounts.externalAccountId,
+      name: bankAccounts.name,
+    })
+    .from(bankAccounts)
+    .where(eq(bankAccounts.providerConnectionId, connection.id));
+  const missing = local.filter((a) => !seen.has(a.externalAccountId));
+  if (missing.length === 0) return { removed: [] };
+
+  await db.delete(bankAccounts).where(
+    inArray(
+      bankAccounts.id,
+      missing.map((a) => a.id),
+    ),
+  );
+  for (const a of missing) {
+    emitWebhookBestEffort(db, {
+      tenantId: connection.tenantId,
+      event: 'account.removed',
+      eventId: `acc.removed.${a.id}`,
+      data: {
+        account_id: a.id,
+        external_account_id: a.externalAccountId,
+        name: a.name,
+        provider_connection_id: connection.id,
+        sync_job_id: jobId,
+      },
+    });
+  }
+  return { removed: missing };
+}
+
 export function createProviderForConnection(
   workspaceId: string,
   decryptedToken: string,
@@ -254,6 +302,14 @@ export async function syncProviderConnection(
       const accounts = await withExponentialBackoff(() =>
         provider.listAccounts(connection.id),
       );
+
+      const pruned = await pruneMissingAccounts(
+        db,
+        connection,
+        accounts.map((a) => a.externalId),
+        jobId,
+      );
+      recordsProcessed += pruned.removed.length;
 
       for (const account of accounts) {
         const [upserted] = await db

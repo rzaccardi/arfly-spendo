@@ -556,6 +556,7 @@ History può ricevere eventi se arfly configura l’URL HTTPS.
 - `transaction.created`
 - `transaction.updated`
 - `account.balance_updated`
+- `account.removed` (conto sparito da Fintable, cancellato con saldi e movimenti)
 - `sync.completed`
 - `sync.failed`
 - `connection.expired`

@@ -11,6 +11,7 @@ export const WEBHOOK_EVENTS = [
   'transaction.created',
   'transaction.updated',
   'account.balance_updated',
+  'account.removed',
   'sync.completed',
   'sync.failed',
   'connection.expired',

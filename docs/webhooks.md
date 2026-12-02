@@ -12,6 +12,7 @@ Il delivery worker con retry esiste ma non è ancora pienamente productionizzato
 | `transaction.created` | Nuovo movimento upsertato in sync |
 | `transaction.updated` | Movimento aggiornato in sync |
 | `account.balance_updated` | Saldo aggiornato in sync |
+| `account.removed` | Conto non più restituito da Fintable: cancellato da Spendo con saldi e movimenti |
 | `sync.completed` | Job sync riuscito |
 | `sync.failed` | Job sync fallito |
 | `connection.expired` | Auth provider 401/403 |
