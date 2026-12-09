@@ -62,6 +62,10 @@ export class FintableClient {
     return this.request<T>('POST', path, query, body);
   }
 
+  async patch<T>(path: string, query: Query = {}, body?: unknown): Promise<T> {
+    return this.request<T>('PATCH', path, query, body);
+  }
+
   /**
    * Workspaces this credential may select. Fintable rejects `workspace_id` on this route.
    * An official dashboard ID is absent here when the token has no grant for it.

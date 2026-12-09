@@ -21,6 +21,7 @@ import {
   throwInvalidCredentials,
 } from '../../auth/login-guard.js';
 import { unauthorized } from '../../lib/errors.js';
+import { adminAccountHistory, adminExtendAccountHistory } from '../../domain/account-history.js';
 import { getClientIp } from '../../lib/client-ip.js';
 import { ALL_PERMISSIONS } from '../../auth/permissions.js';
 import {
@@ -466,6 +467,25 @@ export async function adminRoutes(
       })
       .parse(request.query);
     return { data: await adminListAccounts(db, query) };
+  });
+
+  // Storico su Fintable: data da cui il conto sincronizza, e anticiparla per riscaricare i movimenti vecchi.
+  app.get('/admin/api/accounts/:id/history', async (request) => {
+    requireAdmin(config, request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    return { data: await adminAccountHistory(db, id) };
+  });
+
+  app.post('/admin/api/accounts/:id/extend-history', async (request) => {
+    requireAdmin(config, request);
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const body = z
+      .object({
+        sync_start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        clamp: z.boolean().optional(),
+      })
+      .parse(request.body ?? {});
+    return { data: await adminExtendAccountHistory(db, id, body) };
   });
 
   app.get('/admin/api/transactions', async (request, reply) => {
