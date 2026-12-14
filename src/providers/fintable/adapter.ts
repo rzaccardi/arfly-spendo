@@ -125,6 +125,9 @@ export class FintableProvider implements BankingProvider {
       updated_since: options.updatedSince ?? undefined,
       date_from: options.dateFrom ?? undefined,
       date_to: options.dateTo ?? undefined,
+      // The provider's own payload (counterparty IBAN, remittance, end-to-end id, mandate...)
+      // is only returned with include=raw.
+      include: 'raw',
     };
     if (accountExternalId) {
       query['account_ids[]'] = [accountExternalId];
@@ -149,6 +152,7 @@ export class FintableProvider implements BankingProvider {
 
     const payload = await this.client.get<unknown>(
       `/accounts/${accountExternalId}/transactions/pending`,
+      { include: 'raw' },
     );
     return mapPendingSnapshot(payload);
   }

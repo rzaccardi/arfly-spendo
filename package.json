@@ -23,7 +23,8 @@
     "web:build": "npm run build --prefix web",
     "web:install": "npm install --prefix web",
     "dev:all": "sh -c 'npm run dev & npm run web & wait'",
-    "build:all": "npm run build && npm run web:build"
+    "build:all": "npm run build && npm run web:build",
+    "realign:raw": "tsx src/cli/realign-raw.ts"
   },
   "repository": {
     "type": "git",

@@ -238,6 +238,75 @@ Campi utili per sapere se i dati sono aggiornati:
 }
 ```
 
+**Controparte e dettagli bancari (dal 12/2026, campi additivi).** Spendo chiede a Fintable il
+payload grezzo della banca (`?include=raw`) e ne ricava:
+
+| Campo | Significato |
+| --- | --- |
+| `counterparty_name` | nome strutturato della controparte quando la banca lo manda (`creditorName` per le uscite, `debtorName` per le entrate); se manca, il nome estratto dalla causale di un bonifico italiano (vedi `remittance_purpose`); altrimenti, come prima, il `merchant` di Fintable |
+| `counterparty_iban` | IBAN (o altro identificativo del conto) della controparte. **Uscita** (`amount` < 0) → conto del beneficiario (`creditorAccount`); **entrata** (`amount` > 0) → conto di chi paga (`debtorAccount`). Il lato opposto è il conto stesso e non viene mai usato. Senza spazi, maiuscolo |
+| `value_date` | data valuta della banca (`valueDate`) se presente, altrimenti come prima |
+| `bank_details.direction` | `debit` (uscita) o `credit` (entrata): dall'indicatore della banca se c'è, altrimenti dal segno di `amount` |
+| `bank_details.payer_name` / `bank_details.payer_iban` | chi **invia** i soldi: in un'uscita siamo noi, in un'entrata la controparte |
+| `bank_details.payee_name` / `bank_details.payee_iban` | chi **riceve** i soldi: in un'uscita la controparte, in un'entrata noi |
+| `bank_details.counterparty_name_source` | `structured` (campo della banca), `remittance` (estratto dalla causale, meno affidabile) o `null` |
+| `bank_details.counterparty_bic` | BIC della banca della controparte (`creditorAgent` / `debtorAgent`) |
+| `bank_details.ultimate_counterparty_name` | beneficiario / ordinante effettivo (`ultimateCreditor` / `ultimateDebtor`) |
+| `bank_details.remittance_information` | causale completa non strutturata (`remittanceInformationUnstructured`, o le righe di `…UnstructuredArray` unite da spazio) |
+| `bank_details.remittance_information_structured` | riferimento strutturato (es. RF creditor reference) |
+| `bank_details.end_to_end_id` | identificativo end-to-end del bonifico SEPA; `null` se la banca manda il segnaposto `NOTPROVIDED` |
+| `bank_details.mandate_id` / `creditor_id` | mandato SDD e identificativo creditore SEPA (addebiti diretti) |
+| `bank_details.bank_transaction_code` | codice ISO 20022 (`PMNT-ICDT-ESCT`, …) |
+| `bank_details.proprietary_bank_transaction_code` | codice operazione proprietario della banca |
+| `bank_details.purpose_code` | purpose code ISO (es. `SUPP`, `SALA`, `TAXS`) |
+| `bank_details.merchant_category_code` | MCC per i pagamenti con carta |
+| `bank_details.provider_transaction_id` | id del movimento presso la banca (`transactionId` / `internalTransactionId`) |
+| `bank_details.entry_reference` | riferimento di registrazione della banca |
+| `bank_details.additional_information` | testo aggiuntivo libero della banca |
+| `bank_details.remittance_purpose` | la parte "PER …" di un bonifico italiano, estratta dalla causale (es. `SALDO FATTURA 154`) |
+| `bank_details.invoice_references` | numeri di fattura citati nella causale, in ordine e senza doppioni (`["154", "170"]`); lista vuota se non ce ne sono. Valgono solo i numeri subito dopo una parola come fattura/ft./factura/invoice, quindi date, TRN e importi non vengono presi |
+| `bank_details.transaction_reference` | il TRN di un bonifico italiano, estratto dalla causale |
+
+**Chi paga e chi riceve.** Il nostro lato usa il nome che la banca indica per il titolare; se manca
+(es. UniCredit), il `legal_name` del tenant. L'IBAN è quello del payload, altrimenti quello del conto.
+Il lato della controparte coincide con `counterparty_name` / `counterparty_iban`. Un lato resta `null`
+quando la banca non lo dà (l'IBAN della controparte oggi non arriva da nessuna banca; commissioni e F24
+non hanno controparte).
+
+**Causale dei bonifici italiani.** Alcune banche (es. UniCredit via Enable Banking) non mandano la
+controparte in modo strutturato, ma la scrivono nella causale:
+`… A  <beneficiario> PER  <motivo> TRN  <trn> …` per le uscite e `… DA  <ordinante> PER  <motivo> TRN  <trn> …`
+per le entrate. Spendo ne estrae nome, motivo e TRN solo se la parola chiave corrisponde al verso
+(`A` per le uscite, `DA` per le entrate); F24, commissioni, SDD e distinte restano senza nome.
+Un nome strutturato della banca vince sempre su quello estratto.
+
+Note:
+
+- **Disponibilità variabile:** quali campi arrivano dipende dalla banca (Fintable lo dichiara per ogni
+  conto). Ogni campo può essere `null`; `bank_details` è sempre presente con tutte le chiavi.
+  Due esempi visti a dicembre 2026: un conto CaixaBank (via GoCardless) manda nome della controparte,
+  causale, codici operazione e, sugli addebiti SDD, mandato e creditor id, ma non l'IBAN della
+  controparte; un conto UniCredit (via Enable Banking) manda solo causale, data valuta e riferimento di
+  registrazione, con nome e TRN della controparte solo dentro `remittance_information`.
+- `end_to_end_id` è `null` anche quando la banca vi mette il nome dello schema SEPA (`CORE`, `B2B`).
+- **Movimenti vecchi:** i movimenti salvati prima del rilascio non hanno il payload finché non vengono
+  riallineati (`npm run realign:raw`, a cura di Spendo); fino ad allora `bank_details` è tutto `null`
+  tranne `direction`. Dopo il riallineamento `updated_at` cambia.
+- **Pulizia dei testi prima del salvataggio:** `description`, `counterparty_name`, la causale e gli
+  altri testi sono normalizzati: spazi multipli e di riempimento ridotti a uno, spazi strani e caratteri
+  di controllo tolti, Unicode NFC. Nella `description` composta da Fintable (`causale -- nome -- nome`)
+  vengono tolti i pezzi vuoti o ripetuti e il nome del titolare del conto, quando la banca lo indica;
+  il testo della banca non viene riscritto, quindi TRN e causale restano dentro.
+  Esempio: `Factura 77 -- ACME COSTRUZIONI SRL -- FORNITORE ALFA SL` → `Factura 77 -- FORNITORE ALFA SL`.
+  Il payload originale resta intatto in `raw`.
+- **Retrocompatibilità:** nessun campo è stato rimosso o rinominato; i client che ignorano le chiavi
+  sconosciute non devono cambiare nulla. Cambia solo il contenuto di `description` e
+  `counterparty_name` come descritto sopra (chi cerca sottostringhe deve tollerare spazi singoli al posto
+  di quelli multipli). Il CSV ha le stesse colonne.
+- **`include=raw`:** aggiunge `raw`, l'oggetto transazione di Fintable così come salvato, con il payload
+  della banca in `raw.raw` (forma GoCardless/Berlin Group o Plaid, non normalizzata e soggetta a
+  cambiare con il provider). Usarlo per diagnosi o campi non ancora mappati, non come contratto stabile.
+
 **Mapping History sugerito:** salvare `id` Spendo come FK conto; usare `iban` / `name` per UI; `external_account_id` solo per debug (non chiamare Fintable).
 
 ---
@@ -301,6 +370,7 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
 | `cursor` | string | paginazione |
 | `limit` | int 1–200 | default 50 |
 | `format` | `json` \| `csv` | `csv` → body CSV, max 5000 |
+| `include` | `raw` | aggiunge a ogni movimento `raw` (payload salvato da Fintable, vedi sotto); ignorato con `format=csv` |
 
 **Risposta JSON:**
 
@@ -320,6 +390,27 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
       "counterparty_name": "Alfa SpA",
       "counterparty_iban": "IT12A0306909606100000123456",
       "status": "booked",
+      "bank_details": {
+        "direction": "debit",
+        "counterparty_name_source": "structured",
+        "counterparty_bic": "BCITITMMXXX",
+        "ultimate_counterparty_name": null,
+        "remittance_information": "Saldo fattura 2026/118",
+        "remittance_information_structured": null,
+        "end_to_end_id": "E2E-20261018-0001",
+        "mandate_id": null,
+        "creditor_id": null,
+        "bank_transaction_code": "PMNT-ICDT-ESCT",
+        "proprietary_bank_transaction_code": null,
+        "purpose_code": "SUPP",
+        "merchant_category_code": null,
+        "provider_transaction_id": "2026101800012345",
+        "entry_reference": null,
+        "additional_information": null,
+        "remittance_purpose": null,
+        "transaction_reference": null,
+        "invoice_references": []
+      },
       "created_at": "2026-10-18T22:10:00.000Z",
       "updated_at": "2026-10-18T22:10:00.000Z"
     },
@@ -336,6 +427,27 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
       "counterparty_name": "Cliente Beta Srl",
       "counterparty_iban": null,
       "status": "booked",
+      "bank_details": {
+        "direction": "credit",
+        "counterparty_name_source": "remittance",
+        "counterparty_bic": null,
+        "ultimate_counterparty_name": null,
+        "remittance_information": null,
+        "remittance_information_structured": null,
+        "end_to_end_id": null,
+        "mandate_id": null,
+        "creditor_id": null,
+        "bank_transaction_code": null,
+        "proprietary_bank_transaction_code": null,
+        "purpose_code": null,
+        "merchant_category_code": null,
+        "provider_transaction_id": null,
+        "entry_reference": null,
+        "additional_information": null,
+        "remittance_purpose": "Incasso fattura 2026/0412",
+        "transaction_reference": "1091000000000002",
+        "invoice_references": ["2026/0412"]
+      },
       "created_at": "2026-10-19T08:05:00.000Z",
       "updated_at": "2026-10-19T08:05:00.000Z"
     }
@@ -357,6 +469,8 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
 | `amount` + `currency` | importo movimento (stringa) |
 | `booking_date` | data contabile |
 | `description` / `counterparty_*` | matching fatture / regole |
+| `counterparty_iban` | riconoscimento certo del fornitore/cliente (se la banca lo manda) |
+| `bank_details.remittance_information` / `end_to_end_id` | numero fattura, riferimento del bonifico |
 | `status` | stato movimento |
 
 ---
@@ -376,7 +490,7 @@ Alternativa: `GET /v1/transactions?format=csv` (stesso CSV).
 ### 10.9 `GET /v1/transactions/:id`
 
 **Permesso:** `transactions:read`  
-Singolo oggetto transazione in `{ "data": { ... } }` (stesso shape della lista).
+Singolo oggetto transazione in `{ "data": { ... } }` (stesso shape della lista). Accetta `?include=raw`.
 
 ---
 

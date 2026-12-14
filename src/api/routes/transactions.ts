@@ -21,7 +21,16 @@ const querySchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().positive().max(200).optional(),
   format: z.enum(['json', 'csv']).optional(),
+  /** `include=raw` adds the stored provider payload to each item */
+  include: z.string().optional(),
 });
+
+function wantsRaw(include: string | undefined): boolean {
+  return (include ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .includes('raw');
+}
 
 export async function transactionRoutes(app: FastifyInstance, db: Db): Promise<void> {
   app.get(
@@ -50,6 +59,7 @@ export async function transactionRoutes(app: FastifyInstance, db: Db): Promise<v
         q: query.q,
         cursor: query.cursor,
         limit: query.format === 'csv' ? 5000 : query.limit,
+        includeRaw: query.format !== 'csv' && wantsRaw(query.include),
       });
       await writeAuditLog(db, {
         applicationId: auth.applicationId,
@@ -126,8 +136,9 @@ export async function transactionRoutes(app: FastifyInstance, db: Db): Promise<v
     async (request) => {
       const auth = requireAuth(request);
       const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+      const { include } = z.object({ include: z.string().optional() }).parse(request.query ?? {});
       const tenantIds = accessibleTenantIds(auth, 'transactions:read');
-      const data = await getTransaction(db, id, tenantIds);
+      const data = await getTransaction(db, id, tenantIds, { includeRaw: wantsRaw(include) });
       await writeAuditLog(db, {
         applicationId: auth.applicationId,
         tenantId: data.tenant_id,
