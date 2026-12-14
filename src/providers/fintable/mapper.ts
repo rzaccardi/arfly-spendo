@@ -65,6 +65,8 @@ export function balancesFromAccount(account: BankAccount): BankBalance[] {
 export type TransactionBankDetails = {
   direction: 'debit' | 'credit';
   counterparty_name: string | null;
+  /** Where counterparty_name comes from: the bank's structured field or the remittance text */
+  counterparty_name_source: 'structured' | 'remittance' | null;
   counterparty_iban: string | null;
   counterparty_bic: string | null;
   ultimate_counterparty_name: string | null;
@@ -80,8 +82,42 @@ export type TransactionBankDetails = {
   provider_transaction_id: string | null;
   entry_reference: string | null;
   additional_information: string | null;
+  /** Payment purpose ("PER ...") extracted from an Italian bank transfer remittance text */
+  remittance_purpose: string | null;
+  /** TRN of an Italian bank transfer, extracted from the remittance text */
+  transaction_reference: string | null;
   value_date: string | null;
 };
+
+export type ParsedRemittance = {
+  counterpartyName: string;
+  purpose: string | null;
+  trn: string | null;
+};
+
+/**
+ * Italian bank-transfer remittance text (UniCredit and others on CBI), where the bank sends no
+ * structured counterparty. Fields are separated by two or more spaces:
+ *   out: "DISPOSIZIONE DI BONIFICO … ALLE 15.34.32 A  <NAME> PER  <PURPOSE> TRN  <TRN> COMM …"
+ *   in:  "BONIFICO A VOSTRO FAVORE … ALLE 14.59.28 DA  <NAME> PER  <PURPOSE> TRN  <TRN> COMM …"
+ * Only the keyword matching the direction is accepted (A for money out, DA for money in).
+ */
+export function parseItalianTransferRemittance(
+  text: string | null,
+  direction: 'debit' | 'credit',
+): ParsedRemittance | null {
+  if (!text) return null;
+  const keyword = direction === 'debit' ? 'A' : 'DA';
+  const re = new RegExp(
+    `(?:^|\\s)${keyword}\\s{2,}(.+?)\\s+PER\\s{2,}(.*?)(?:\\s+TRN\\s{2,}([A-Z0-9]+)|\\s{2,}COMM\\b|$)`,
+  );
+  const m = re.exec(text);
+  if (!m) return null;
+  const counterpartyName = m[1]!.replace(/\s+/g, ' ').trim();
+  if (!counterpartyName) return null;
+  const purpose = m[2]!.replace(/\s+/g, ' ').trim() || null;
+  return { counterpartyName, purpose, trn: m[3] ?? null };
+}
 
 /** Values banks put in reference fields when there is no reference. */
 // `CORE` / `B2B` are the SEPA scheme names, which some banks (CaixaBank) put in endToEndId.
@@ -214,24 +250,28 @@ export function extractBankDetails(fintableTx: unknown, amount?: string | null):
 
   const structured = p.remittanceInformationStructured;
   const valueDateTime = cleanString(p.valueDateTime);
+  const remittance = first(
+    joinLines(p.remittanceInformationUnstructured),
+    joinLines(p.remittanceInformationUnstructuredArray),
+    joinLines(p.remittance_information),
+  );
+  const structuredName = first(
+    partyName(p, side),
+    cleanString(out ? paymentMeta.payee : paymentMeta.payer),
+    cleanString(plaidCounterparty.name),
+  );
+  const parsed = parseItalianTransferRemittance(remittance, direction);
 
   return {
     direction,
-    counterparty_name: first(
-      partyName(p, side),
-      cleanString(out ? paymentMeta.payee : paymentMeta.payer),
-      cleanString(plaidCounterparty.name),
-    ),
+    counterparty_name: structuredName ?? parsed?.counterpartyName ?? null,
+    counterparty_name_source: structuredName ? 'structured' : parsed ? 'remittance' : null,
     counterparty_iban: accountIdentifier(account),
     counterparty_bic: agentBic(agent),
     ultimate_counterparty_name: out
       ? cleanString(pick(p, 'ultimateCreditor', 'ultimate_creditor'))
       : cleanString(pick(p, 'ultimateDebtor', 'ultimate_debtor')),
-    remittance_information: first(
-      joinLines(p.remittanceInformationUnstructured),
-      joinLines(p.remittanceInformationUnstructuredArray),
-      joinLines(p.remittance_information),
-    ),
+    remittance_information: remittance,
     remittance_information_structured: first(
       joinLines(
         typeof structured === 'object' && structured !== null && !Array.isArray(structured)
@@ -260,6 +300,8 @@ export function extractBankDetails(fintableTx: unknown, amount?: string | null):
     ),
     entry_reference: cleanReference(pick(p, 'entryReference', 'entry_reference')),
     additional_information: first(cleanString(p.additionalInformation), cleanString(p.note)),
+    remittance_purpose: parsed?.purpose ?? null,
+    transaction_reference: parsed?.trn ?? null,
     value_date: first(
       cleanString(pick(p, 'valueDate', 'value_date')),
       valueDateTime ? valueDateTime.slice(0, 10) : null,

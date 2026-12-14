@@ -3,6 +3,7 @@ import {
   extractBankDetails,
   mapFintableTransaction,
   mapPendingSnapshot,
+  parseItalianTransferRemittance,
 } from '../../src/providers/fintable/mapper.js';
 
 // Example IBANs are the public test IBANs used in banking documentation, not real accounts.
@@ -208,7 +209,8 @@ describe('Fintable mapper — provider raw payload', () => {
     };
     const tx = mapFintableTransaction(unicredit);
     expect(tx.counterpartyIban).toBeNull();
-    expect(tx.counterpartyName).toBeNull();
+    // no structured name: taken from the remittance text
+    expect(tx.counterpartyName).toBe('FORNITORE SRL');
     const d = extractBankDetails(unicredit);
     expect(d.direction).toBe('debit');
     expect(d.remittance_information).toContain('FATTURA 12');
@@ -274,5 +276,66 @@ describe('Fintable mapper — provider raw payload', () => {
     expect(d.end_to_end_id).toBeNull();
     expect(d.provider_transaction_id).toBe('bank-0001');
     expect(d.proprietary_bank_transaction_code).toBe('67/6');
+  });
+  describe('Italian transfer remittance (UniCredit, no structured counterparty)', () => {
+    // Same layout and spacing as the bank's text; names and numbers are invented.
+    const OUT_TEXT =
+      'DISPOSIZIONE DI BONIFICO BONIFICO ISTANTANEO DEL 09.12.2026 ALLE 12.54.15 A  STUDIO ROSSI SOCIETA  TRA PROFESSIONISTI A R.L. PER  SALDO FATTURA 154 E ACCONTO FATTURA 170 TRN  1191000000000001 COMM  0.5                   COMM SERV';
+    const IN_TEXT =
+      'BONIFICO A VOSTRO FAVORE BONIFICO ISTANTANEO DEL 11.12.2026 ALLE 14.59.28 DA  BETA HOLDING S.R.L. PER  Accordo del 11/12/2026 TRN  1091000000000002 COMM                                              COMM SERV';
+
+    it('money out: beneficiary after "A", purpose after "PER", TRN', () => {
+      expect(parseItalianTransferRemittance(OUT_TEXT, 'debit')).toEqual({
+        counterpartyName: 'STUDIO ROSSI SOCIETA TRA PROFESSIONISTI A R.L.',
+        purpose: 'SALDO FATTURA 154 E ACCONTO FATTURA 170',
+        trn: '1191000000000001',
+      });
+    });
+
+    it('money in: payer after "DA"; "BONIFICO A VOSTRO FAVORE" is not mistaken for a name', () => {
+      expect(parseItalianTransferRemittance(IN_TEXT, 'credit')).toEqual({
+        counterpartyName: 'BETA HOLDING S.R.L.',
+        purpose: 'Accordo del 11/12/2026',
+        trn: '1091000000000002',
+      });
+      expect(parseItalianTransferRemittance(IN_TEXT, 'debit')).toBeNull();
+      expect(parseItalianTransferRemittance(OUT_TEXT, 'credit')).toBeNull();
+    });
+
+    it('other texts (F24, fees, SDD) are left alone', () => {
+      expect(parseItalianTransferRemittance('PAGAMENTO DELEGHE F24', 'debit')).toBeNull();
+      expect(parseItalianTransferRemittance('COMMISSIONI E SPESE', 'debit')).toBeNull();
+      expect(parseItalianTransferRemittance(null, 'debit')).toBeNull();
+    });
+
+    it('feeds counterparty_name when the bank has no structured name, and says so', () => {
+      const tx = {
+        id: 'tx_uc2',
+        date: '2026-12-11',
+        amount: '5000.00',
+        raw: {
+          credit_debit_indicator: 'CRDT',
+          creditor_account: { iban: OWN_IBAN },
+          remittance_information: [IN_TEXT],
+        },
+      };
+      const m = mapFintableTransaction(tx);
+      expect(m.counterpartyName).toBe('BETA HOLDING S.R.L.');
+      expect(m.counterpartyIban).toBeNull();
+      const d = extractBankDetails(tx);
+      expect(d.counterparty_name_source).toBe('remittance');
+      expect(d.remittance_purpose).toBe('Accordo del 11/12/2026');
+      expect(d.transaction_reference).toBe('1091000000000002');
+    });
+
+    it('a structured name always wins over the parsed one', () => {
+      const d = extractBankDetails({
+        amount: '-1',
+        raw: { creditorName: 'NOME STRUTTURATO SRL', remittanceInformationUnstructured: OUT_TEXT },
+      });
+      expect(d.counterparty_name).toBe('NOME STRUTTURATO SRL');
+      expect(d.counterparty_name_source).toBe('structured');
+      expect(d.transaction_reference).toBe('1191000000000001');
+    });
   });
 });

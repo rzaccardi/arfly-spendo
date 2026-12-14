@@ -243,10 +243,11 @@ payload grezzo della banca (`?include=raw`) e ne ricava:
 
 | Campo | Significato |
 | --- | --- |
-| `counterparty_name` | nome strutturato della controparte quando la banca lo manda (`creditorName` per le uscite, `debtorName` per le entrate); altrimenti, come prima, il `merchant` di Fintable |
+| `counterparty_name` | nome strutturato della controparte quando la banca lo manda (`creditorName` per le uscite, `debtorName` per le entrate); se manca, il nome estratto dalla causale di un bonifico italiano (vedi `remittance_purpose`); altrimenti, come prima, il `merchant` di Fintable |
 | `counterparty_iban` | IBAN (o altro identificativo del conto) della controparte. **Uscita** (`amount` < 0) → conto del beneficiario (`creditorAccount`); **entrata** (`amount` > 0) → conto di chi paga (`debtorAccount`). Il lato opposto è il conto stesso e non viene mai usato. Senza spazi, maiuscolo |
 | `value_date` | data valuta della banca (`valueDate`) se presente, altrimenti come prima |
-| `bank_details.direction` | `debit` (uscita) o `credit` (entrata), dal segno di `amount` |
+| `bank_details.direction` | `debit` (uscita) o `credit` (entrata): dall'indicatore della banca se c'è, altrimenti dal segno di `amount` |
+| `bank_details.counterparty_name_source` | `structured` (campo della banca), `remittance` (estratto dalla causale, meno affidabile) o `null` |
 | `bank_details.counterparty_bic` | BIC della banca della controparte (`creditorAgent` / `debtorAgent`) |
 | `bank_details.ultimate_counterparty_name` | beneficiario / ordinante effettivo (`ultimateCreditor` / `ultimateDebtor`) |
 | `bank_details.remittance_information` | causale completa non strutturata (`remittanceInformationUnstructured`, o le righe di `…UnstructuredArray` unite da spazio) |
@@ -260,6 +261,15 @@ payload grezzo della banca (`?include=raw`) e ne ricava:
 | `bank_details.provider_transaction_id` | id del movimento presso la banca (`transactionId` / `internalTransactionId`) |
 | `bank_details.entry_reference` | riferimento di registrazione della banca |
 | `bank_details.additional_information` | testo aggiuntivo libero della banca |
+| `bank_details.remittance_purpose` | la parte "PER …" di un bonifico italiano, estratta dalla causale (es. `SALDO FATTURA 154`) |
+| `bank_details.transaction_reference` | il TRN di un bonifico italiano, estratto dalla causale |
+
+**Causale dei bonifici italiani.** Alcune banche (es. UniCredit via Enable Banking) non mandano la
+controparte in modo strutturato, ma la scrivono nella causale:
+`… A  <beneficiario> PER  <motivo> TRN  <trn> …` per le uscite e `… DA  <ordinante> PER  <motivo> TRN  <trn> …`
+per le entrate. Spendo ne estrae nome, motivo e TRN solo se la parola chiave corrisponde al verso
+(`A` per le uscite, `DA` per le entrate); F24, commissioni, SDD e distinte restano senza nome.
+Un nome strutturato della banca vince sempre su quello estratto.
 
 Note:
 
@@ -364,6 +374,7 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
       "status": "booked",
       "bank_details": {
         "direction": "debit",
+        "counterparty_name_source": "structured",
         "counterparty_bic": "BCITITMMXXX",
         "ultimate_counterparty_name": null,
         "remittance_information": "Saldo fattura 2026/118",
@@ -377,7 +388,9 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
         "merchant_category_code": null,
         "provider_transaction_id": "2026101800012345",
         "entry_reference": null,
-        "additional_information": null
+        "additional_information": null,
+        "remittance_purpose": null,
+        "transaction_reference": null
       },
       "created_at": "2026-10-18T22:10:00.000Z",
       "updated_at": "2026-10-18T22:10:00.000Z"
@@ -397,6 +410,7 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
       "status": "booked",
       "bank_details": {
         "direction": "credit",
+        "counterparty_name_source": "remittance",
         "counterparty_bic": null,
         "ultimate_counterparty_name": null,
         "remittance_information": null,
@@ -410,7 +424,9 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
         "merchant_category_code": null,
         "provider_transaction_id": null,
         "entry_reference": null,
-        "additional_information": null
+        "additional_information": null,
+        "remittance_purpose": "Incasso fattura 2026/0412",
+        "transaction_reference": "1091000000000002"
       },
       "created_at": "2026-10-19T08:05:00.000Z",
       "updated_at": "2026-10-19T08:05:00.000Z"
