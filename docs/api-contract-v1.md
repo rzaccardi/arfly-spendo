@@ -264,6 +264,7 @@ payload grezzo della banca (`?include=raw`) e ne ricava:
 | `bank_details.entry_reference` | riferimento di registrazione della banca |
 | `bank_details.additional_information` | testo aggiuntivo libero della banca |
 | `bank_details.remittance_purpose` | la parte "PER …" di un bonifico italiano, estratta dalla causale (es. `SALDO FATTURA 154`) |
+| `bank_details.invoice_references` | numeri di fattura citati nella causale, in ordine e senza doppioni (`["154", "170"]`); lista vuota se non ce ne sono. Valgono solo i numeri subito dopo una parola come fattura/ft./factura/invoice, quindi date, TRN e importi non vengono presi |
 | `bank_details.transaction_reference` | il TRN di un bonifico italiano, estratto dalla causale |
 
 **Chi paga e chi riceve.** Il nostro lato usa il nome che la banca indica per il titolare; se manca
@@ -407,7 +408,8 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
         "entry_reference": null,
         "additional_information": null,
         "remittance_purpose": null,
-        "transaction_reference": null
+        "transaction_reference": null,
+        "invoice_references": []
       },
       "created_at": "2026-10-18T22:10:00.000Z",
       "updated_at": "2026-10-18T22:10:00.000Z"
@@ -443,7 +445,8 @@ Ultimo saldo per ogni `balance_type` (es. `booked`, `available`).
         "entry_reference": null,
         "additional_information": null,
         "remittance_purpose": "Incasso fattura 2026/0412",
-        "transaction_reference": "1091000000000002"
+        "transaction_reference": "1091000000000002",
+        "invoice_references": ["2026/0412"]
       },
       "created_at": "2026-10-19T08:05:00.000Z",
       "updated_at": "2026-10-19T08:05:00.000Z"

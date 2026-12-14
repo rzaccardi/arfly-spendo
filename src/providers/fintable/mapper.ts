@@ -90,6 +90,8 @@ export type TransactionBankDetails = {
   remittance_purpose: string | null;
   /** TRN of an Italian bank transfer, extracted from the remittance text */
   transaction_reference: string | null;
+  /** Invoice numbers named in the remittance text ("Factura 183", "SALDO FATTURA 154 E ACCONTO FATTURA 170") */
+  invoice_references: string[];
   value_date: string | null;
 };
 
@@ -106,6 +108,35 @@ export type ParsedRemittance = {
  *   in:  "BONIFICO A VOSTRO FAVORE … ALLE 14.59.28 DA  <NAME> PER  <PURPOSE> TRN  <TRN> COMM …"
  * Only the keyword matching the direction is accepted (A for money out, DA for money in).
  */
+const INVOICE_KEYWORD =
+  '(?:FATTUR[AE]|FATT\\.?|FT\\.?|FACTURAS?|FRA\\.?|FACT\\.?|INVOICES?|INV\\.?|RECHNUNG|FACTURES?)';
+const INVOICE_NUMBER_PREFIX = '(?:\\s*(?:N(?:R|UM|O)?\\.?|N°|Nº|#)\\s*)?';
+// A reference has at least one digit and may carry a short series or year: 154, 2026/0412, FV-123, A/45
+const INVOICE_REF = '([A-Z]{0,4}[-/]?\\d[A-Z0-9]*(?:[-/.][A-Z0-9]+)*)';
+const INVOICE_RE = new RegExp(
+  `\\b${INVOICE_KEYWORD}${INVOICE_NUMBER_PREFIX}\\s*${INVOICE_REF}((?:\\s*(?:,|;|\\+|&|\\bE\\b|\\bY\\b|\\bAND\\b)\\s*${INVOICE_NUMBER_PREFIX}[A-Z]{0,4}[-/]?\\d[A-Z0-9]*(?:[-/.][A-Z0-9]+)*)*)`,
+  'gi',
+);
+const INVOICE_REF_ONLY = new RegExp(`${INVOICE_NUMBER_PREFIX}${INVOICE_REF}`, 'gi');
+
+/**
+ * Invoice numbers named in a remittance text, in order, without repeats: "Factura 183" → ["183"],
+ * "SALDO FATTURA 154 E ACCONTO FATTURA 170" → ["154", "170"], "FATTURE 12, 13 E 14" → ["12","13","14"].
+ * Only numbers right after an invoice keyword count, so dates, TRN and amounts are not picked up.
+ */
+export function extractInvoiceReferences(text: string | null): string[] {
+  if (!text) return [];
+  const out: string[] = [];
+  for (const m of text.matchAll(INVOICE_RE)) {
+    const refs = [m[1]!, ...[...(m[2] ?? '').matchAll(INVOICE_REF_ONLY)].map((x) => x[1]!)];
+    for (const raw of refs) {
+      const ref = raw.replace(/[.\-/]+$/, '').toUpperCase();
+      if (ref && !out.includes(ref)) out.push(ref);
+    }
+  }
+  return out;
+}
+
 export function parseItalianTransferRemittance(
   text: string | null,
   direction: 'debit' | 'credit',
@@ -379,6 +410,8 @@ export function extractBankDetails(fintableTx: unknown, amount?: string | null):
     additional_information: first(cleanString(p.additionalInformation), cleanString(p.note)),
     remittance_purpose: parsed?.purpose ?? null,
     transaction_reference: parsed?.trn ?? null,
+    // the "PER …" part when the transfer was parsed, so the TRN and fees are never read as invoices
+    invoice_references: extractInvoiceReferences(parsed ? parsed.purpose : remittance),
     value_date: first(
       cleanString(pick(p, 'valueDate', 'value_date')),
       valueDateTime ? valueDateTime.slice(0, 10) : null,

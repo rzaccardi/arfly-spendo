@@ -6,6 +6,7 @@ import {
   parseItalianTransferRemittance,
   cleanComposedText,
   normalizeText,
+  extractInvoiceReferences,
 } from '../../src/providers/fintable/mapper.js';
 
 // Example IBANs are the public test IBANs used in banking documentation, not real accounts.
@@ -387,6 +388,38 @@ describe('Fintable mapper — provider raw payload', () => {
     it('description without raw: only whitespace is cleaned', () => {
       const tx = mapFintableTransaction({ id: 't', date: '2026-12-11', amount: '-1', description: ' AMAZON   EU  ' });
       expect(tx.description).toBe('AMAZON EU');
+    });
+  });
+  describe('invoice references from the remittance text', () => {
+    it.each([
+      ['Factura 183', ['183']],
+      ['SALDO FATTURA 154 E ACCONTO FATTURA 170', ['154', '170']],
+      ['FATTURE 12, 13 E 14', ['12', '13', '14']],
+      ['Pagamento ft. n. 2026/0412', ['2026/0412']],
+      ['Facturas FV-123 y FV-124', ['FV-123', 'FV-124']],
+      ['Fatt.n°45/A del 3/11', ['45/A']],
+      ['SALDO FATTURE DICEMBRE 2025', []],
+      ['NOV 2026', []],
+      ['GIROCONTO', []],
+    ])('%s → %j', (text, refs) => {
+      expect(extractInvoiceReferences(text)).toEqual(refs);
+    });
+
+    it('UniCredit: only the "PER" part is read, never the TRN or the fee', () => {
+      const d = extractBankDetails({
+        amount: '-2500.50',
+        raw: {
+          credit_debit_indicator: 'DBIT',
+          remittance_information: [
+            'DISPOSIZIONE DI BONIFICO BONIFICO ISTANTANEO DEL 09.12.2026 ALLE 12.54.15 A  FORNITORE ALFA SRL PER  SALDO FATTURA 154 E ACCONTO FATTURA 170 TRN  1191000000000001 COMM  0.5     COMM SERV',
+          ],
+        },
+      });
+      expect(d.invoice_references).toEqual(['154', '170']);
+    });
+
+    it('no remittance: empty list', () => {
+      expect(extractBankDetails({ amount: '-1' }).invoice_references).toEqual([]);
     });
   });
 });
