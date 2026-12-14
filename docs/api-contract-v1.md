@@ -265,6 +265,11 @@ Note:
 
 - **Disponibilità variabile:** quali campi arrivano dipende dalla banca (Fintable lo dichiara per ogni
   conto). Ogni campo può essere `null`; `bank_details` è sempre presente con tutte le chiavi.
+  Due esempi visti a dicembre 2026: un conto CaixaBank (via GoCardless) manda nome della controparte,
+  causale, codici operazione e, sugli addebiti SDD, mandato e creditor id, ma non l'IBAN della
+  controparte; un conto UniCredit (via Enable Banking) manda solo causale, data valuta e riferimento di
+  registrazione, con nome e TRN della controparte solo dentro `remittance_information`.
+- `end_to_end_id` è `null` anche quando la banca vi mette il nome dello schema SEPA (`CORE`, `B2B`).
 - **Movimenti vecchi:** i movimenti salvati prima del rilascio non hanno il payload finché non vengono
   riallineati (`npm run realign:raw`, a cura di Spendo); fino ad allora `bank_details` è tutto `null`
   tranne `direction`. Dopo il riallineamento `updated_at` cambia.

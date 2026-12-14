@@ -15,9 +15,9 @@ const outgoing = {
   id: 'tx_out',
   account_id: 'acc_1',
   date: '2026-12-11',
-  amount: '-6439.62',
+  amount: '-1234.56',
   currency: 'EUR',
-  description: 'Factura 183 JJ SERVICIOS',
+  description: 'Factura 77 FORNITORE ALFA',
   merchant: null,
   updated_at: '2026-12-11T10:00:00Z',
   raw: {
@@ -26,19 +26,19 @@ const outgoing = {
     entryReference: 'NOTPROVIDED',
     bookingDate: '2026-12-11',
     valueDate: '2026-12-10',
-    transactionAmount: { amount: '-6439.62', currency: 'EUR' },
-    creditorName: 'JJ SERVICIOS INTEGRALES SL',
+    transactionAmount: { amount: '-1234.56', currency: 'EUR' },
+    creditorName: 'FORNITORE ALFA SL',
     creditorAccount: { iban: 'ES91 2100 0418 4502 0005 1332' },
     creditorAgent: 'CAIXESBBXXX',
-    debtorName: 'TESTI COSTRUZIONI SRL',
+    debtorName: 'ACME COSTRUZIONI SRL',
     debtorAccount: { iban: OWN_IBAN },
-    remittanceInformationUnstructured: 'Factura 183',
-    remittanceInformationUnstructuredArray: ['Factura 183', 'Obra Madrid'],
-    endToEndId: 'E2E-183-2026',
+    remittanceInformationUnstructured: 'Factura 77',
+    remittanceInformationUnstructuredArray: ['Factura 77', 'Obra 1'],
+    endToEndId: 'E2E-77-2026',
     bankTransactionCode: 'PMNT-ICDT-ESCT',
     proprietaryBankTransactionCode: 'TRF',
     purposeCode: 'SUPP',
-    ultimateCreditor: 'JJ SERVICIOS',
+    ultimateCreditor: 'FORNITORE ALFA',
   },
 };
 
@@ -46,7 +46,7 @@ const outgoing = {
 const incoming = {
   id: 'tx_in',
   date: '2026-12-11',
-  amount: '30000.50',
+  amount: '3000.50',
   currency: 'EUR',
   description: 'BONIFICO ISTANTANEO',
   merchant: 'Cliente Beta',
@@ -54,9 +54,9 @@ const incoming = {
     debtorName: 'CLIENTE BETA SRL',
     debtorAccount: { iban: CUSTOMER_IBAN },
     debtorAgent: { bic: 'COBADEFFXXX' },
-    creditorName: 'TESTI COSTRUZIONI SRL',
+    creditorName: 'ACME COSTRUZIONI SRL',
     creditorAccount: { iban: OWN_IBAN },
-    remittanceInformationUnstructured: 'SAL 3 cantiere Roma',
+    remittanceInformationUnstructured: 'SAL 3 cantiere',
     endToEndId: 'NOTPROVIDED',
   },
 };
@@ -69,7 +69,7 @@ const directDebit = {
   currency: 'EUR',
   description: 'ADDEBITO SDD',
   raw: {
-    creditorName: 'ENEL ENERGIA SPA',
+    creditorName: 'FORNITORE LUCE SPA',
     creditorId: 'IT11ZZZ0000000000000',
     mandateId: 'MND-0001',
     creditorAccount: { iban: SUPPLIER_IBAN },
@@ -80,9 +80,9 @@ describe('Fintable mapper — provider raw payload', () => {
   it('outgoing payment: counterparty is the creditor (beneficiary)', () => {
     const tx = mapFintableTransaction(outgoing);
     expect(tx.counterpartyIban).toBe(SUPPLIER_IBAN);
-    expect(tx.counterpartyName).toBe('JJ SERVICIOS INTEGRALES SL');
+    expect(tx.counterpartyName).toBe('FORNITORE ALFA SL');
     expect(tx.valueDate).toBe('2026-12-10');
-    expect(tx.amount).toBe('-6439.62');
+    expect(tx.amount).toBe('-1234.56');
     // the whole Fintable object is kept, provider payload included
     expect(tx.raw).toEqual(outgoing);
 
@@ -90,9 +90,9 @@ describe('Fintable mapper — provider raw payload', () => {
     expect(d).toMatchObject({
       direction: 'debit',
       counterparty_bic: 'CAIXESBBXXX',
-      ultimate_counterparty_name: 'JJ SERVICIOS',
-      remittance_information: 'Factura 183',
-      end_to_end_id: 'E2E-183-2026',
+      ultimate_counterparty_name: 'FORNITORE ALFA',
+      remittance_information: 'Factura 77',
+      end_to_end_id: 'E2E-77-2026',
       bank_transaction_code: 'PMNT-ICDT-ESCT',
       proprietary_bank_transaction_code: 'TRF',
       purpose_code: 'SUPP',
@@ -112,7 +112,7 @@ describe('Fintable mapper — provider raw payload', () => {
     const d = extractBankDetails(incoming);
     expect(d.direction).toBe('credit');
     expect(d.counterparty_bic).toBe('COBADEFFXXX');
-    expect(d.remittance_information).toBe('SAL 3 cantiere Roma');
+    expect(d.remittance_information).toBe('SAL 3 cantiere');
     expect(d.end_to_end_id).toBeNull();
   });
 
@@ -128,7 +128,7 @@ describe('Fintable mapper — provider raw payload', () => {
       id: 'tx_x',
       date: '2026-12-01',
       amount: '500',
-      raw: { creditorAccount: { iban: OWN_IBAN }, creditorName: 'TESTI COSTRUZIONI SRL' },
+      raw: { creditorAccount: { iban: OWN_IBAN }, creditorName: 'ACME COSTRUZIONI SRL' },
     });
     expect(tx.counterpartyIban).toBeNull();
     expect(tx.counterpartyName).toBeNull();
@@ -139,16 +139,16 @@ describe('Fintable mapper — provider raw payload', () => {
       id: 'tx_plain',
       date: '2026-12-11',
       auth_date: '2026-12-10',
-      amount: '-21553.00',
+      amount: '-2000.00',
       currency: 'EUR',
-      description: 'PAGAMENTO DELEGHE F23/F24',
-      merchant: 'Agenzia Entrate',
+      description: 'PAGAMENTO DELEGHE F24',
+      merchant: 'Ente Pubblico',
       counterparty_iban: 'it60 x054 2811 1010 0000 0123 456',
     });
-    expect(tx.counterpartyName).toBe('Agenzia Entrate');
+    expect(tx.counterpartyName).toBe('Ente Pubblico');
     expect(tx.counterpartyIban).toBe(OWN_IBAN);
     expect(tx.valueDate).toBe('2026-12-10');
-    expect(tx.description).toBe('PAGAMENTO DELEGHE F23/F24');
+    expect(tx.description).toBe('PAGAMENTO DELEGHE F24');
 
     const d = extractBankDetails({ id: 'tx_plain', amount: '-1', description: 'x' });
     expect(d.direction).toBe('debit');
@@ -184,5 +184,95 @@ describe('Fintable mapper — provider raw payload', () => {
       data: [{ date: '2026-12-11', amount: '-5', merchant: 'X', raw: { creditorName: 'ACME SRL' } }],
     });
     expect(snap.items[0]!.counterpartyName).toBe('ACME SRL');
+  });
+  it('UniCredit shape (Enable Banking, snake_case): only our own IBAN, never used', () => {
+    const unicredit = {
+      id: 'tx_uc',
+      date: '2026-12-11',
+      amount: '-3000.50',
+      raw: {
+        entry_reference: 'ENTRY-REF-0001',
+        transaction_amount: { amount: '3000.500', currency: 'EUR' },
+        debtor_account: { iban: OWN_IBAN },
+        credit_debit_indicator: 'DBIT',
+        status: 'BOOK',
+        booking_date: '2026-12-11',
+        value_date: '2026-12-11',
+        remittance_information: [
+          'DISPOSIZIONE DI BONIFICO BONIFICO ISTANTANEO DEL 11.12.2026 A  FORNITORE SRL PER  FATTURA 12 TRN  9999000011112222',
+        ],
+        creditor: null,
+        creditor_account: null,
+        bank_transaction_code: null,
+      },
+    };
+    const tx = mapFintableTransaction(unicredit);
+    expect(tx.counterpartyIban).toBeNull();
+    expect(tx.counterpartyName).toBeNull();
+    const d = extractBankDetails(unicredit);
+    expect(d.direction).toBe('debit');
+    expect(d.remittance_information).toContain('FATTURA 12');
+    expect(d.entry_reference).toBe('ENTRY-REF-0001');
+    expect(d.value_date).toBe('2026-12-11');
+
+    // incoming: own IBAN sits on creditor_account and must not be used either
+    const incomingUc = {
+      ...unicredit,
+      amount: '5000.00',
+      raw: { ...unicredit.raw, credit_debit_indicator: 'CRDT', debtor_account: null, creditor_account: { iban: OWN_IBAN } },
+    };
+    expect(mapFintableTransaction(incomingUc).counterpartyIban).toBeNull();
+  });
+
+  it('Enable Banking objects: creditor { name }, creditor_agent { bic_fi }, code object', () => {
+    const d = extractBankDetails({
+      amount: '-10',
+      raw: {
+        credit_debit_indicator: 'DBIT',
+        creditor: { name: 'FORNITORE SRL' },
+        creditor_account: { iban: SUPPLIER_IBAN },
+        creditor_agent: { bic_fi: 'BCITITMMXXX' },
+        bank_transaction_code: { code: 'PMNT', sub_code: 'ESCT', description: 'Bonifico' },
+        reference_number: 'RF18539007547034',
+        note: 'nota banca',
+      },
+    });
+    expect(d).toMatchObject({
+      counterparty_name: 'FORNITORE SRL',
+      counterparty_iban: SUPPLIER_IBAN,
+      counterparty_bic: 'BCITITMMXXX',
+      bank_transaction_code: 'PMNT-ESCT',
+      remittance_information_structured: 'RF18539007547034',
+      additional_information: 'nota banca',
+    });
+  });
+
+  it('CaixaBank shape (GoCardless): structured names, no IBAN, CORE is not a reference', () => {
+    const caixa = {
+      id: 'tx_cx',
+      date: '2026-12-11',
+      amount: '-1234.56',
+      merchant: 'FORNITORE ALFA SL -- ACME COSTRUZIONI SRL',
+      raw: {
+        transactionId: 'bank-0001',
+        internalTransactionId: 'int-0001',
+        valueDate: '2026-12-11',
+        transactionAmount: { amount: '-1234.56', currency: 'EUR' },
+        creditorName: 'FORNITORE ALFA SL',
+        debtorName: 'ACME COSTRUZIONI SRL',
+        remittanceInformationUnstructuredArray: ['Factura 77'],
+        bankTransactionCode: 'PMNT',
+        proprietaryBankTransactionCode: '67/6',
+        endToEndId: 'CORE',
+      },
+    };
+    const tx = mapFintableTransaction(caixa);
+    expect(tx.counterpartyName).toBe('FORNITORE ALFA SL'); // not Fintable's "A -- B" merchant
+    expect(tx.counterpartyIban).toBeNull();
+    const d = extractBankDetails(caixa);
+    expect(d.remittance_information).toBe('Factura 77');
+    expect(d.end_to_end_id).toBeNull();
+    expect(d.provider_transaction_id).toBe('bank-0001');
+    expect(d.proprietary_bank_transaction_code).toBe('67/6');
   });
 });

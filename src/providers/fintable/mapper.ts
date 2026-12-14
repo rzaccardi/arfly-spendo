@@ -84,7 +84,16 @@ export type TransactionBankDetails = {
 };
 
 /** Values banks put in reference fields when there is no reference. */
-const PLACEHOLDER_REFERENCES = new Set(['NOTPROVIDED', 'NOT PROVIDED', 'NONREF', 'NONE', 'N/A']);
+// `CORE` / `B2B` are the SEPA scheme names, which some banks (CaixaBank) put in endToEndId.
+const PLACEHOLDER_REFERENCES = new Set([
+  'NOTPROVIDED',
+  'NOT PROVIDED',
+  'NONREF',
+  'NONE',
+  'N/A',
+  'CORE',
+  'B2B',
+]);
 
 function cleanString(value: unknown): string | null {
   if (value === null || value === undefined) return null;
@@ -141,65 +150,120 @@ export function providerPayload(fintableTx: unknown): UnknownRecord {
  * counterparty is the creditor (beneficiary); money in (positive) → the debtor (payer).
  * The other side is our own account, so it is never used as the counterparty.
  */
+/** A field in either naming of the payload: GoCardless camelCase or Enable Banking snake_case. */
+function pick(p: UnknownRecord, camel: string, snake: string): unknown {
+  return p[camel] ?? p[snake];
+}
+
+/** Name of a party: a plain string (`creditorName`) or an object (`creditor: { name }`). */
+function partyName(p: UnknownRecord, side: 'creditor' | 'debtor'): string | null {
+  const party = p[side];
+  return first(
+    cleanString(p[`${side}Name`]),
+    typeof party === 'object' && party !== null ? cleanString(asRecord(party).name) : cleanString(party),
+  );
+}
+
+function agentBic(agent: unknown): string | null {
+  if (typeof agent === 'object' && agent !== null) {
+    const a = asRecord(agent);
+    return first(cleanString(a.bic), cleanString(a.bic_fi), cleanString(a.bicFi));
+  }
+  return cleanString(agent);
+}
+
+function bankTransactionCode(code: unknown): string | null {
+  if (typeof code === 'object' && code !== null) {
+    const c = asRecord(code);
+    const iso =
+      [c.domain, c.family, c.subFamily ?? c.sub_family].map(cleanString).filter(Boolean).join('-') || null;
+    const enableBanking = [c.code, c.sub_code].map(cleanString).filter(Boolean).join('-') || null;
+    return first(iso, enableBanking, cleanString(c.description));
+  }
+  return cleanString(code);
+}
+
+/**
+ * Extract structured bank details. The side comes from the bank's credit/debit indicator when
+ * present, otherwise from the sign of `amount`: money out → the counterparty is the creditor
+ * (beneficiary); money in → the debtor (payer). The other side is our own account, so it is
+ * never used as the counterparty.
+ */
 export function extractBankDetails(fintableTx: unknown, amount?: string | null): TransactionBankDetails {
   const tx = asRecord(fintableTx);
   const p = providerPayload(fintableTx);
-  const amt = Number(amount ?? tx.amount ?? asRecord(p.transactionAmount).amount ?? p.amount ?? 0);
-  const direction: 'debit' | 'credit' = amt < 0 ? 'debit' : 'credit';
+  const indicator = cleanString(pick(p, 'creditDebitIndicator', 'credit_debit_indicator'))?.toUpperCase();
+  const amt = Number(
+    amount ??
+      tx.amount ??
+      asRecord(pick(p, 'transactionAmount', 'transaction_amount')).amount ??
+      p.amount ??
+      0,
+  );
+  const direction: 'debit' | 'credit' =
+    indicator === 'DBIT' ? 'debit' : indicator === 'CRDT' ? 'credit' : amt < 0 ? 'debit' : 'credit';
   const out = direction === 'debit';
 
   const side = out ? 'creditor' : 'debtor';
   const account = asRecord(p[`${side}Account`] ?? p[`${side}_account`]);
-  const agent = p[`${side}Agent`];
+  const agent = p[`${side}Agent`] ?? p[`${side}_agent`];
 
   // Plaid fallback: counterparties[] / payment_meta
   const plaidCounterparty = Array.isArray(p.counterparties) ? asRecord(p.counterparties[0]) : {};
   const paymentMeta = asRecord(p.payment_meta);
 
-  const bankCode = p.bankTransactionCode;
-  const bankCodeStr =
-    typeof bankCode === 'object' && bankCode !== null
-      ? [asRecord(bankCode).domain, asRecord(bankCode).family, asRecord(bankCode).subFamily]
-          .map(cleanString)
-          .filter(Boolean)
-          .join('-') || null
-      : cleanString(bankCode);
+  const structured = p.remittanceInformationStructured;
+  const valueDateTime = cleanString(p.valueDateTime);
 
   return {
     direction,
     counterparty_name: first(
-      cleanString(p[`${side}Name`]),
+      partyName(p, side),
       cleanString(out ? paymentMeta.payee : paymentMeta.payer),
       cleanString(plaidCounterparty.name),
     ),
     counterparty_iban: accountIdentifier(account),
-    counterparty_bic: cleanString(typeof agent === 'object' ? asRecord(agent).bic : agent),
-    ultimate_counterparty_name: cleanString(out ? p.ultimateCreditor : p.ultimateDebtor),
+    counterparty_bic: agentBic(agent),
+    ultimate_counterparty_name: out
+      ? cleanString(pick(p, 'ultimateCreditor', 'ultimate_creditor'))
+      : cleanString(pick(p, 'ultimateDebtor', 'ultimate_debtor')),
     remittance_information: first(
       joinLines(p.remittanceInformationUnstructured),
       joinLines(p.remittanceInformationUnstructuredArray),
+      joinLines(p.remittance_information),
     ),
     remittance_information_structured: first(
       joinLines(
-        typeof p.remittanceInformationStructured === 'object' &&
-          p.remittanceInformationStructured !== null &&
-          !Array.isArray(p.remittanceInformationStructured)
-          ? asRecord(p.remittanceInformationStructured).reference
-          : p.remittanceInformationStructured,
+        typeof structured === 'object' && structured !== null && !Array.isArray(structured)
+          ? asRecord(structured).reference
+          : structured,
       ),
       joinLines(p.remittanceInformationStructuredArray),
+      cleanReference(p.reference_number),
     ),
-    end_to_end_id: first(cleanReference(p.endToEndId), cleanReference(paymentMeta.reference_number)),
-    mandate_id: cleanReference(p.mandateId),
-    creditor_id: cleanReference(p.creditorId),
-    bank_transaction_code: first(bankCodeStr, cleanString(p.transaction_code)),
+    end_to_end_id: first(
+      cleanReference(pick(p, 'endToEndId', 'end_to_end_id')),
+      cleanReference(paymentMeta.reference_number),
+    ),
+    mandate_id: cleanReference(pick(p, 'mandateId', 'mandate_id')),
+    creditor_id: cleanReference(pick(p, 'creditorId', 'creditor_id')),
+    bank_transaction_code: first(
+      bankTransactionCode(pick(p, 'bankTransactionCode', 'bank_transaction_code')),
+      cleanString(p.transaction_code),
+    ),
     proprietary_bank_transaction_code: cleanString(p.proprietaryBankTransactionCode),
-    purpose_code: cleanString(p.purposeCode),
-    merchant_category_code: cleanString(p.merchantCategoryCode),
-    provider_transaction_id: first(cleanString(p.transactionId), cleanString(p.internalTransactionId)),
-    entry_reference: cleanReference(p.entryReference),
-    additional_information: cleanString(p.additionalInformation),
-    value_date: first(cleanString(p.valueDate), cleanString(p.valueDateTime)?.slice(0, 10) ?? null),
+    purpose_code: cleanString(pick(p, 'purposeCode', 'purpose_code')),
+    merchant_category_code: cleanString(pick(p, 'merchantCategoryCode', 'merchant_category_code')),
+    provider_transaction_id: first(
+      cleanString(pick(p, 'transactionId', 'transaction_id')),
+      cleanString(p.internalTransactionId),
+    ),
+    entry_reference: cleanReference(pick(p, 'entryReference', 'entry_reference')),
+    additional_information: first(cleanString(p.additionalInformation), cleanString(p.note)),
+    value_date: first(
+      cleanString(pick(p, 'valueDate', 'value_date')),
+      valueDateTime ? valueDateTime.slice(0, 10) : null,
+    ),
   };
 }
 
