@@ -56,26 +56,173 @@ export function balancesFromAccount(account: BankAccount): BankBalance[] {
   return out;
 }
 
+/**
+ * Bank details read from the provider payload that Fintable returns under `raw` with
+ * `?include=raw` (GoCardless / Berlin Group shape: `creditorAccount.iban`, `debtorName`,
+ * `remittanceInformationUnstructured`, `endToEndId`, `mandateId`, ...; Plaid shape as fallback).
+ * Every field is `null` when the bank does not send it.
+ */
+export type TransactionBankDetails = {
+  direction: 'debit' | 'credit';
+  counterparty_name: string | null;
+  counterparty_iban: string | null;
+  counterparty_bic: string | null;
+  ultimate_counterparty_name: string | null;
+  remittance_information: string | null;
+  remittance_information_structured: string | null;
+  end_to_end_id: string | null;
+  mandate_id: string | null;
+  creditor_id: string | null;
+  bank_transaction_code: string | null;
+  proprietary_bank_transaction_code: string | null;
+  purpose_code: string | null;
+  merchant_category_code: string | null;
+  provider_transaction_id: string | null;
+  entry_reference: string | null;
+  additional_information: string | null;
+  value_date: string | null;
+};
+
+/** Values banks put in reference fields when there is no reference. */
+const PLACEHOLDER_REFERENCES = new Set(['NOTPROVIDED', 'NOT PROVIDED', 'NONREF', 'NONE', 'N/A']);
+
+function cleanString(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'object') return null;
+  const s = String(value).trim();
+  return s === '' ? null : s;
+}
+
+function cleanReference(value: unknown): string | null {
+  const s = cleanString(value);
+  if (!s) return null;
+  return PLACEHOLDER_REFERENCES.has(s.toUpperCase()) ? null : s;
+}
+
+function joinLines(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    const parts = value.map(cleanString).filter((x): x is string => x !== null);
+    return parts.length ? parts.join(' ') : null;
+  }
+  return cleanString(value);
+}
+
+function normalizeIban(value: unknown): string | null {
+  const s = cleanString(value);
+  if (!s) return null;
+  return s.replace(/\s+/g, '').toUpperCase();
+}
+
+function first<T>(...values: Array<T | null | undefined>): T | null {
+  for (const v of values) if (v !== null && v !== undefined) return v;
+  return null;
+}
+
+/** Account identifier of a Berlin Group `creditorAccount` / `debtorAccount` object. */
+function accountIdentifier(account: UnknownRecord): string | null {
+  return first(
+    normalizeIban(account.iban),
+    normalizeIban(account.bban),
+    cleanString(account.maskedPan),
+    cleanString(account.pan),
+    cleanString(account.msisdn),
+  );
+}
+
+/** The provider payload: `raw` of a Fintable transaction, or the record itself if already raw. */
+export function providerPayload(fintableTx: unknown): UnknownRecord {
+  const r = asRecord(fintableTx);
+  const raw = asRecord(r.raw);
+  return Object.keys(raw).length > 0 ? raw : r;
+}
+
+/**
+ * Extract structured bank details. `amount` decides the side: money out (negative) → the
+ * counterparty is the creditor (beneficiary); money in (positive) → the debtor (payer).
+ * The other side is our own account, so it is never used as the counterparty.
+ */
+export function extractBankDetails(fintableTx: unknown, amount?: string | null): TransactionBankDetails {
+  const tx = asRecord(fintableTx);
+  const p = providerPayload(fintableTx);
+  const amt = Number(amount ?? tx.amount ?? asRecord(p.transactionAmount).amount ?? p.amount ?? 0);
+  const direction: 'debit' | 'credit' = amt < 0 ? 'debit' : 'credit';
+  const out = direction === 'debit';
+
+  const side = out ? 'creditor' : 'debtor';
+  const account = asRecord(p[`${side}Account`] ?? p[`${side}_account`]);
+  const agent = p[`${side}Agent`];
+
+  // Plaid fallback: counterparties[] / payment_meta
+  const plaidCounterparty = Array.isArray(p.counterparties) ? asRecord(p.counterparties[0]) : {};
+  const paymentMeta = asRecord(p.payment_meta);
+
+  const bankCode = p.bankTransactionCode;
+  const bankCodeStr =
+    typeof bankCode === 'object' && bankCode !== null
+      ? [asRecord(bankCode).domain, asRecord(bankCode).family, asRecord(bankCode).subFamily]
+          .map(cleanString)
+          .filter(Boolean)
+          .join('-') || null
+      : cleanString(bankCode);
+
+  return {
+    direction,
+    counterparty_name: first(
+      cleanString(p[`${side}Name`]),
+      cleanString(out ? paymentMeta.payee : paymentMeta.payer),
+      cleanString(plaidCounterparty.name),
+    ),
+    counterparty_iban: accountIdentifier(account),
+    counterparty_bic: cleanString(typeof agent === 'object' ? asRecord(agent).bic : agent),
+    ultimate_counterparty_name: cleanString(out ? p.ultimateCreditor : p.ultimateDebtor),
+    remittance_information: first(
+      joinLines(p.remittanceInformationUnstructured),
+      joinLines(p.remittanceInformationUnstructuredArray),
+    ),
+    remittance_information_structured: first(
+      joinLines(
+        typeof p.remittanceInformationStructured === 'object' &&
+          p.remittanceInformationStructured !== null &&
+          !Array.isArray(p.remittanceInformationStructured)
+          ? asRecord(p.remittanceInformationStructured).reference
+          : p.remittanceInformationStructured,
+      ),
+      joinLines(p.remittanceInformationStructuredArray),
+    ),
+    end_to_end_id: first(cleanReference(p.endToEndId), cleanReference(paymentMeta.reference_number)),
+    mandate_id: cleanReference(p.mandateId),
+    creditor_id: cleanReference(p.creditorId),
+    bank_transaction_code: first(bankCodeStr, cleanString(p.transaction_code)),
+    proprietary_bank_transaction_code: cleanString(p.proprietaryBankTransactionCode),
+    purpose_code: cleanString(p.purposeCode),
+    merchant_category_code: cleanString(p.merchantCategoryCode),
+    provider_transaction_id: first(cleanString(p.transactionId), cleanString(p.internalTransactionId)),
+    entry_reference: cleanReference(p.entryReference),
+    additional_information: cleanString(p.additionalInformation),
+    value_date: first(cleanString(p.valueDate), cleanString(p.valueDateTime)?.slice(0, 10) ?? null),
+  };
+}
+
 export function mapFintableTransaction(raw: unknown): BankTransaction {
   const r = asRecord(raw);
-  const creditor = asRecord(r.creditorAccount ?? r.creditor_account);
-  const debtor = asRecord(r.debtorAccount ?? r.debtor_account);
-  const counterpartyIban =
-    asNullableString(creditor.iban) ??
-    asNullableString(debtor.iban) ??
-    asNullableString(r.counterparty_iban);
+  const amount = toDecimalString(asString(r.amount, '0'));
+  const details = extractBankDetails(r, amount);
 
   return {
     externalId: asString(r.id),
     bookingDate: asString(r.date),
-    valueDate: asNullableString(r.auth_date) ?? asNullableString(r.date),
-    amount: toDecimalString(asString(r.amount, '0')),
+    valueDate: details.value_date ?? asNullableString(r.auth_date) ?? asNullableString(r.date),
+    amount,
     currency: asString(r.currency, 'EUR'),
     description: asNullableString(r.description),
-    counterpartyName: asNullableString(r.merchant) ?? asNullableString(r.counterparty_name),
-    counterpartyIban,
+    counterpartyName:
+      details.counterparty_name ??
+      asNullableString(r.merchant) ??
+      asNullableString(r.counterparty_name),
+    counterpartyIban: details.counterparty_iban ?? normalizeIban(r.counterparty_iban),
     status: 'booked',
     providerUpdatedAt: asNullableString(r.updated_at),
+    // Whole Fintable object, including the provider payload under `raw` (?include=raw).
     raw: r,
   };
 }
@@ -88,12 +235,13 @@ export function mapPendingSnapshot(payload: unknown): PendingSnapshot {
     asOf: asNullableString(p.as_of),
     items: itemsRaw.map((item) => {
       const r = asRecord(item);
+      const details = extractBankDetails(r);
       return {
         bookingDate: asString(r.date),
         amount: toDecimalString(asString(r.amount, '0')),
         currency: asString(r.currency, 'EUR'),
         description: asNullableString(r.description),
-        counterpartyName: asNullableString(r.merchant),
+        counterpartyName: details.counterparty_name ?? asNullableString(r.merchant),
         raw: r,
       };
     }),

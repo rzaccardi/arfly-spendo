@@ -3,6 +3,7 @@ import type { Db } from '../db/client.js';
 import { pendingTransactions, transactions } from '../db/schema.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { toDecimalString } from '../lib/amounts.js';
+import { extractBankDetails } from '../providers/fintable/mapper.js';
 import {
   clampLimit,
   decodeCursor,
@@ -24,6 +25,8 @@ export type TransactionFilters = {
   cursor?: string;
   limit?: number;
   includePending?: boolean;
+  /** Add the stored provider payload as `raw` to every item */
+  includeRaw?: boolean;
 };
 
 export async function listTransactions(db: Db, filters: TransactionFilters) {
@@ -84,19 +87,24 @@ export async function listTransactions(db: Db, filters: TransactionFilters) {
 
   const page = paginationResponse(rows, limit);
   return {
-    data: page.data.map(serializeTransaction),
+    data: page.data.map((row) => serializeTransaction(row, { includeRaw: filters.includeRaw })),
     pagination: page.pagination,
   };
 }
 
-export async function getTransaction(db: Db, txId: string, allowedTenantIds: string[]) {
+export async function getTransaction(
+  db: Db,
+  txId: string,
+  allowedTenantIds: string[],
+  opts: { includeRaw?: boolean } = {},
+) {
   const row = await db.query.transactions.findFirst({
     where: eq(transactions.id, txId),
   });
   if (!row || !allowedTenantIds.includes(row.tenantId)) {
     throw notFound('Transaction not found');
   }
-  return serializeTransaction(row);
+  return serializeTransaction(row, opts);
 }
 
 export async function listPendingForAccounts(db: Db, accountIds: string[], tenantIds: string[]) {
@@ -131,7 +139,25 @@ export async function listPendingForAccounts(db: Db, accountIds: string[], tenan
     }));
 }
 
-function serializeTransaction(row: typeof transactions.$inferSelect) {
+/**
+ * Structured bank details for `/v1`, read from the stored provider payload. Rows synced before
+ * Fintable was called with `include=raw` have no payload: every field is then `null` except the
+ * direction (until they are re-aligned, see `npm run realign:raw`).
+ */
+export function bankDetailsFromRow(row: Pick<typeof transactions.$inferSelect, 'rawData' | 'amount'>) {
+  const {
+    value_date: _valueDate,
+    counterparty_name: _name,
+    counterparty_iban: _iban,
+    ...details
+  } = extractBankDetails(row.rawData ?? {}, toDecimalString(row.amount));
+  return details;
+}
+
+function serializeTransaction(
+  row: typeof transactions.$inferSelect,
+  opts: { includeRaw?: boolean } = {},
+) {
   return {
     id: row.id,
     tenant_id: row.tenantId,
@@ -145,6 +171,8 @@ function serializeTransaction(row: typeof transactions.$inferSelect) {
     counterparty_name: row.counterpartyName,
     counterparty_iban: row.counterpartyIban,
     status: row.status,
+    bank_details: bankDetailsFromRow(row),
+    ...(opts.includeRaw ? { raw: row.rawData ?? null } : {}),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
