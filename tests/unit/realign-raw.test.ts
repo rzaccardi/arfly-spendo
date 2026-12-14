@@ -100,7 +100,7 @@ describe('realign raw + /v1 bank_details', () => {
     });
     expect(rows).toHaveLength(1);
     expect(rows[0]!.counterpartyIban).toBe(SUPPLIER_IBAN);
-    expect(rows[0]!.counterpartyName).toBe('CAFE ROMA SRL');
+    expect(rows[0]!.counterpartyName).toBe('Cafe Roma S.r.l.');
     expect(rows[0]!.valueDate).toBe('2026-01-14');
 
     const res = await app.inject({
@@ -125,7 +125,7 @@ describe('realign raw + /v1 bank_details', () => {
       headers: { authorization: `Bearer ${apiKey}` },
     });
     expect(one.statusCode).toBe(200);
-    expect(one.json().data.raw.raw.creditorName).toBe('CAFE ROMA SRL');
+    expect(one.json().data.raw.raw.creditorName).toBe('CAFE ROMA SRL'); // raw stays as the bank sent it
 
     // a second run finds nothing left to change
     const again = await realignTransactionsRaw(db, {

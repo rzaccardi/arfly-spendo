@@ -1,4 +1,5 @@
 import { toDecimalString } from '../../lib/amounts.js';
+import { formatPartyName } from '../../lib/party-name.js';
 import type { BankAccount, BankBalance, BankTransaction, PendingSnapshot } from '../types.js';
 
 type UnknownRecord = Record<string, unknown>;
@@ -169,7 +170,12 @@ const DESCRIPTION_SEPARATOR = ' -- ';
  * pieces that are just our own account holder's name (`ownName`), then join again with " -- ".
  * Returns null when nothing is left.
  */
-export function cleanComposedText(value: unknown, ownName: string | null = null): string | null {
+export function cleanComposedText(
+  value: unknown,
+  ownName: string | null = null,
+  /** Pieces to re-case as party names: 'all' (merchant) or the keys of known names (description) */
+  names: 'all' | Set<string> = new Set(),
+): string | null {
   const text = cleanString(value);
   if (!text) return null;
   const ownKey = ownName ? nameKey(ownName) : null;
@@ -183,7 +189,7 @@ export function cleanComposedText(value: unknown, ownName: string | null = null)
     if (ownKey && key === ownKey) continue;
     if (seen.has(key)) continue;
     seen.add(key);
-    parts.push(part);
+    parts.push(names === 'all' || names.has(key) ? (formatPartyName(part) ?? part) : part);
   }
   return parts.length ? parts.join(DESCRIPTION_SEPARATOR) : null;
 }
@@ -326,13 +332,15 @@ export function extractBankDetails(fintableTx: unknown, amount?: string | null):
 
   return {
     direction,
-    counterparty_name: structuredName ?? parsed?.counterpartyName ?? null,
+    counterparty_name: formatPartyName(structuredName ?? parsed?.counterpartyName ?? null),
     counterparty_name_source: structuredName ? 'structured' : parsed ? 'remittance' : null,
     counterparty_iban: accountIdentifier(account),
     counterparty_bic: agentBic(agent),
-    ultimate_counterparty_name: out
-      ? cleanString(pick(p, 'ultimateCreditor', 'ultimate_creditor'))
-      : cleanString(pick(p, 'ultimateDebtor', 'ultimate_debtor')),
+    ultimate_counterparty_name: formatPartyName(
+      out
+        ? cleanString(pick(p, 'ultimateCreditor', 'ultimate_creditor'))
+        : cleanString(pick(p, 'ultimateDebtor', 'ultimate_debtor')),
+    ),
     remittance_information: remittance,
     remittance_information_structured: first(
       joinLines(
@@ -383,7 +391,14 @@ export function mapFintableTransaction(raw: unknown): BankTransaction {
   const ownName = ownPartyName(r, details.direction);
   // Fintable's description and merchant also repeat our own name ("Factura 183 -- <us> -- <them>"):
   // drop it. If nothing would be left, keep the whitespace-cleaned original.
-  const description = cleanComposedText(r.description, ownName) ?? cleanString(r.description);
+  const payload = providerPayload(r);
+  const partyKeys = new Set(
+    [partyName(payload, 'creditor'), partyName(payload, 'debtor'), details.counterparty_name]
+      .filter((x): x is string => Boolean(x))
+      .map(nameKey),
+  );
+  const description =
+    cleanComposedText(r.description, ownName, partyKeys) ?? cleanString(r.description);
 
   return {
     externalId: asString(r.id),
@@ -394,8 +409,8 @@ export function mapFintableTransaction(raw: unknown): BankTransaction {
     description,
     counterpartyName:
       details.counterparty_name ??
-      cleanComposedText(r.merchant, ownName) ??
-      cleanString(r.counterparty_name),
+      cleanComposedText(r.merchant, ownName, 'all') ??
+      formatPartyName(cleanString(r.counterparty_name)),
     counterpartyIban: details.counterparty_iban ?? normalizeIban(r.counterparty_iban),
     status: 'booked',
     providerUpdatedAt: asNullableString(r.updated_at),
@@ -419,7 +434,7 @@ export function mapPendingSnapshot(payload: unknown): PendingSnapshot {
         amount: toDecimalString(asString(r.amount, '0')),
         currency: asString(r.currency, 'EUR'),
         description: cleanComposedText(r.description, ownName) ?? cleanString(r.description),
-        counterpartyName: details.counterparty_name ?? cleanComposedText(r.merchant, ownName),
+        counterpartyName: details.counterparty_name ?? cleanComposedText(r.merchant, ownName, 'all'),
         raw: r,
       };
     }),

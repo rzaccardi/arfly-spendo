@@ -83,7 +83,7 @@ describe('Fintable mapper — provider raw payload', () => {
   it('outgoing payment: counterparty is the creditor (beneficiary)', () => {
     const tx = mapFintableTransaction(outgoing);
     expect(tx.counterpartyIban).toBe(SUPPLIER_IBAN);
-    expect(tx.counterpartyName).toBe('FORNITORE ALFA SL');
+    expect(tx.counterpartyName).toBe('Fornitore Alfa S.L.');
     expect(tx.valueDate).toBe('2026-12-10');
     expect(tx.amount).toBe('-1234.56');
     // the whole Fintable object is kept, provider payload included
@@ -93,7 +93,7 @@ describe('Fintable mapper — provider raw payload', () => {
     expect(d).toMatchObject({
       direction: 'debit',
       counterparty_bic: 'CAIXESBBXXX',
-      ultimate_counterparty_name: 'FORNITORE ALFA',
+      ultimate_counterparty_name: 'Fornitore Alfa',
       remittance_information: 'Factura 77',
       end_to_end_id: 'E2E-77-2026',
       bank_transaction_code: 'PMNT-ICDT-ESCT',
@@ -110,7 +110,7 @@ describe('Fintable mapper — provider raw payload', () => {
     expect(tx.counterpartyIban).toBe(CUSTOMER_IBAN);
     expect(tx.counterpartyIban).not.toBe(OWN_IBAN);
     // structured name wins over Fintable's merchant
-    expect(tx.counterpartyName).toBe('CLIENTE BETA SRL');
+    expect(tx.counterpartyName).toBe('Cliente Beta S.r.l.');
 
     const d = extractBankDetails(incoming);
     expect(d.direction).toBe('credit');
@@ -186,7 +186,7 @@ describe('Fintable mapper — provider raw payload', () => {
       as_of: '2026-12-11T00:00:00Z',
       data: [{ date: '2026-12-11', amount: '-5', merchant: 'X', raw: { creditorName: 'ACME SRL' } }],
     });
-    expect(snap.items[0]!.counterpartyName).toBe('ACME SRL');
+    expect(snap.items[0]!.counterpartyName).toBe('Acme S.r.l.');
   });
   it('UniCredit shape (Enable Banking, snake_case): only our own IBAN, never used', () => {
     const unicredit = {
@@ -212,7 +212,7 @@ describe('Fintable mapper — provider raw payload', () => {
     const tx = mapFintableTransaction(unicredit);
     expect(tx.counterpartyIban).toBeNull();
     // no structured name: taken from the remittance text
-    expect(tx.counterpartyName).toBe('FORNITORE SRL');
+    expect(tx.counterpartyName).toBe('Fornitore S.r.l.');
     const d = extractBankDetails(unicredit);
     expect(d.direction).toBe('debit');
     expect(d.remittance_information).toContain('FATTURA 12');
@@ -242,7 +242,7 @@ describe('Fintable mapper — provider raw payload', () => {
       },
     });
     expect(d).toMatchObject({
-      counterparty_name: 'FORNITORE SRL',
+      counterparty_name: 'Fornitore S.r.l.',
       counterparty_iban: SUPPLIER_IBAN,
       counterparty_bic: 'BCITITMMXXX',
       bank_transaction_code: 'PMNT-ESCT',
@@ -271,7 +271,7 @@ describe('Fintable mapper — provider raw payload', () => {
       },
     };
     const tx = mapFintableTransaction(caixa);
-    expect(tx.counterpartyName).toBe('FORNITORE ALFA SL'); // not Fintable's "A -- B" merchant
+    expect(tx.counterpartyName).toBe('Fornitore Alfa S.L.'); // not Fintable's "A -- B" merchant
     expect(tx.counterpartyIban).toBeNull();
     const d = extractBankDetails(caixa);
     expect(d.remittance_information).toBe('Factura 77');
@@ -322,7 +322,7 @@ describe('Fintable mapper — provider raw payload', () => {
         },
       };
       const m = mapFintableTransaction(tx);
-      expect(m.counterpartyName).toBe('BETA HOLDING S.R.L.');
+      expect(m.counterpartyName).toBe('Beta Holding S.r.l.');
       expect(m.counterpartyIban).toBeNull();
       const d = extractBankDetails(tx);
       expect(d.counterparty_name_source).toBe('remittance');
@@ -335,7 +335,7 @@ describe('Fintable mapper — provider raw payload', () => {
         amount: '-1',
         raw: { creditorName: 'NOME STRUTTURATO SRL', remittanceInformationUnstructured: OUT_TEXT },
       });
-      expect(d.counterparty_name).toBe('NOME STRUTTURATO SRL');
+      expect(d.counterparty_name).toBe('Nome Strutturato S.r.l.');
       expect(d.counterparty_name_source).toBe('structured');
       expect(d.transaction_reference).toBe('1191000000000001');
     });
@@ -369,7 +369,7 @@ describe('Fintable mapper — provider raw payload', () => {
       });
       expect(tx.description).toBe('Factura 77 -- FORNITORE ALFA SL');
       // no creditorName in raw: merchant fallback, without our own name
-      expect(tx.counterpartyName).toBe('FORNITORE ALFA SL');
+      expect(tx.counterpartyName).toBe('Fornitore Alfa S.L.');
       expect(extractBankDetails(tx.raw).remittance_information).toBe('Factura 77');
     });
 
