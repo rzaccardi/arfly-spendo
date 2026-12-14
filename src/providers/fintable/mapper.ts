@@ -131,17 +131,76 @@ const PLACEHOLDER_REFERENCES = new Set([
   'B2B',
 ]);
 
+/**
+ * Normalise bank text before it is stored: Unicode NFC, no control characters, non-breaking and
+ * other odd spaces turned into plain spaces, runs of whitespace (banks pad fixed-width fields)
+ * collapsed to one space, trimmed.
+ */
+export function normalizeText(value: string): string {
+  return value
+    .normalize('NFC')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[\s\u00A0\u2007\u202F\u200B\uFEFF]+/g, ' ')
+    .trim();
+}
+
 function cleanString(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value === 'object') return null;
-  const s = String(value).trim();
+  const s = normalizeText(String(value));
   return s === '' ? null : s;
+}
+
+/** Comparable form of a party name: letters and digits only, upper case. */
+function nameKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+/** Fintable joins description pieces (statement, counterparty, ...) with " -- ". */
+const DESCRIPTION_SEPARATOR = ' -- ';
+
+/**
+ * Clean a Fintable composed text (`description`, `merchant`): normalise whitespace, split on
+ * "--", trim stray dashes/commas around each piece, drop empty and repeated pieces and the
+ * pieces that are just our own account holder's name (`ownName`), then join again with " -- ".
+ * Returns null when nothing is left.
+ */
+export function cleanComposedText(value: unknown, ownName: string | null = null): string | null {
+  const text = cleanString(value);
+  if (!text) return null;
+  const ownKey = ownName ? nameKey(ownName) : null;
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const piece of text.split(/\s*--\s*/)) {
+    const part = piece.replace(/^[\s,;:\-–—]+|[\s,;:\-–—]+$/g, '').trim();
+    if (!part) continue;
+    const key = nameKey(part);
+    if (!key) continue;
+    if (ownKey && key === ownKey) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parts.push(part);
+  }
+  return parts.length ? parts.join(DESCRIPTION_SEPARATOR) : null;
 }
 
 function cleanReference(value: unknown): string | null {
   const s = cleanString(value);
   if (!s) return null;
   return PLACEHOLDER_REFERENCES.has(s.toUpperCase()) ? null : s;
+}
+
+/** Like joinLines, but keeps the inner spacing of each line as the bank sent it. */
+function rawLines(value: unknown): string | null {
+  const lines = (Array.isArray(value) ? value : [value])
+    .filter((x) => x !== null && x !== undefined && typeof x !== 'object')
+    .map((x) => String(x).trim())
+    .filter((x) => x !== '');
+  return lines.length ? lines.join('  ') : null;
 }
 
 function joinLines(value: unknown): string | null {
@@ -250,17 +309,20 @@ export function extractBankDetails(fintableTx: unknown, amount?: string | null):
 
   const structured = p.remittanceInformationStructured;
   const valueDateTime = cleanString(p.valueDateTime);
-  const remittance = first(
-    joinLines(p.remittanceInformationUnstructured),
-    joinLines(p.remittanceInformationUnstructuredArray),
-    joinLines(p.remittance_information),
+  // The original text keeps the bank's double-space field separators, which the Italian
+  // transfer parser relies on; what is stored and exposed is the normalised text.
+  const remittanceOriginal = first(
+    rawLines(p.remittanceInformationUnstructured),
+    rawLines(p.remittanceInformationUnstructuredArray),
+    rawLines(p.remittance_information),
   );
+  const remittance = remittanceOriginal ? cleanString(remittanceOriginal) : null;
   const structuredName = first(
     partyName(p, side),
     cleanString(out ? paymentMeta.payee : paymentMeta.payer),
     cleanString(plaidCounterparty.name),
   );
-  const parsed = parseItalianTransferRemittance(remittance, direction);
+  const parsed = parseItalianTransferRemittance(remittanceOriginal, direction);
 
   return {
     direction,
@@ -309,10 +371,19 @@ export function extractBankDetails(fintableTx: unknown, amount?: string | null):
   };
 }
 
+/** Our own side's name in the bank payload: the debtor on money out, the creditor on money in. */
+export function ownPartyName(fintableTx: unknown, direction: 'debit' | 'credit'): string | null {
+  return partyName(providerPayload(fintableTx), direction === 'debit' ? 'debtor' : 'creditor');
+}
+
 export function mapFintableTransaction(raw: unknown): BankTransaction {
   const r = asRecord(raw);
   const amount = toDecimalString(asString(r.amount, '0'));
   const details = extractBankDetails(r, amount);
+  const ownName = ownPartyName(r, details.direction);
+  // Fintable's description and merchant also repeat our own name ("Factura 183 -- <us> -- <them>"):
+  // drop it. If nothing would be left, keep the whitespace-cleaned original.
+  const description = cleanComposedText(r.description, ownName) ?? cleanString(r.description);
 
   return {
     externalId: asString(r.id),
@@ -320,11 +391,11 @@ export function mapFintableTransaction(raw: unknown): BankTransaction {
     valueDate: details.value_date ?? asNullableString(r.auth_date) ?? asNullableString(r.date),
     amount,
     currency: asString(r.currency, 'EUR'),
-    description: asNullableString(r.description),
+    description,
     counterpartyName:
       details.counterparty_name ??
-      asNullableString(r.merchant) ??
-      asNullableString(r.counterparty_name),
+      cleanComposedText(r.merchant, ownName) ??
+      cleanString(r.counterparty_name),
     counterpartyIban: details.counterparty_iban ?? normalizeIban(r.counterparty_iban),
     status: 'booked',
     providerUpdatedAt: asNullableString(r.updated_at),
@@ -342,12 +413,13 @@ export function mapPendingSnapshot(payload: unknown): PendingSnapshot {
     items: itemsRaw.map((item) => {
       const r = asRecord(item);
       const details = extractBankDetails(r);
+      const ownName = ownPartyName(r, details.direction);
       return {
         bookingDate: asString(r.date),
         amount: toDecimalString(asString(r.amount, '0')),
         currency: asString(r.currency, 'EUR'),
-        description: asNullableString(r.description),
-        counterpartyName: details.counterparty_name ?? asNullableString(r.merchant),
+        description: cleanComposedText(r.description, ownName) ?? cleanString(r.description),
+        counterpartyName: details.counterparty_name ?? cleanComposedText(r.merchant, ownName),
         raw: r,
       };
     }),

@@ -10,7 +10,7 @@ import { createProviderForConnection } from './sync.js';
 /**
  * Re-reads already stored transactions from Fintable with `include=raw` and refreshes, on rows
  * that already exist, only the fields derived from the provider payload: `raw_data`,
- * `counterparty_name`, `counterparty_iban`, `value_date`. It never inserts or deletes rows,
+ * `counterparty_name`, `counterparty_iban`, `value_date` and the cleaned `description`. It never inserts or deletes rows,
  * never moves the incremental sync cursor and emits no webhooks.
  *
  * Dry-run unless `apply: true`.
@@ -138,6 +138,7 @@ export async function realignTransactionsRaw(
             existing.counterpartyIban !== tx.counterpartyIban ||
             existing.counterpartyName !== tx.counterpartyName ||
             existing.valueDate !== tx.valueDate ||
+            existing.description !== tx.description ||
             stableJson(existing.rawData ?? null) !== stableJson(tx.raw);
           if (!changed) continue;
           report.changed += 1;
@@ -150,6 +151,7 @@ export async function realignTransactionsRaw(
                 counterpartyName: tx.counterpartyName,
                 counterpartyIban: tx.counterpartyIban,
                 valueDate: tx.valueDate,
+                description: tx.description,
                 updatedAt: new Date(),
               })
               .where(eq(transactions.id, existing.id));

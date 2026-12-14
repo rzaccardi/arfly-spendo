@@ -18,7 +18,7 @@ Usage:
   npm run realign:raw -- [--tenant-id UUID] [--account-id UUID] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--apply]
 
 Senza --apply è un dry-run: legge Fintable (solo GET) e il DB, non scrive nulla.
-Con --apply aggiorna solo raw_data, counterparty_name, counterparty_iban, value_date
+Con --apply aggiorna solo raw_data, counterparty_name, counterparty_iban, value_date, description
 delle righe esistenti. Non inserisce né cancella righe, non tocca il cursore del sync,
 non invia webhook.
 `);

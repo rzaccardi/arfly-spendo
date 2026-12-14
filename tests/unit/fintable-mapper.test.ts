@@ -4,6 +4,8 @@ import {
   mapFintableTransaction,
   mapPendingSnapshot,
   parseItalianTransferRemittance,
+  cleanComposedText,
+  normalizeText,
 } from '../../src/providers/fintable/mapper.js';
 
 // Example IBANs are the public test IBANs used in banking documentation, not real accounts.
@@ -336,6 +338,55 @@ describe('Fintable mapper — provider raw payload', () => {
       expect(d.counterparty_name).toBe('NOME STRUTTURATO SRL');
       expect(d.counterparty_name_source).toBe('structured');
       expect(d.transaction_reference).toBe('1191000000000001');
+    });
+  });
+  describe('text clean-up before saving', () => {
+    it('collapses padding, odd spaces and control characters', () => {
+      expect(normalizeText('  TRN  1191  COMM  0.5      COMM SERV\u00A0\t\n')).toBe('TRN 1191 COMM 0.5 COMM SERV');
+      expect(normalizeText('Caf\u0065\u0301\u0007 ROMA')).toBe('Café ROMA');
+    });
+
+    it('drops our own name, empty pieces, stray dashes and repeats from composed texts', () => {
+      expect(
+        cleanComposedText('Factura 77 -- ACME COSTRUZIONI SRL -- FORNITORE ALFA SL', 'ACME COSTRUZIONI SRL'),
+      ).toBe('Factura 77 -- FORNITORE ALFA SL');
+      // own name with different punctuation / case, trailing "-" and an empty piece
+      expect(
+        cleanComposedText('ACME COSTRUZIONI, SRL - --  -- FORNITORE LUCE, S.A.', 'Acme Costruzioni Srl'),
+      ).toBe('FORNITORE LUCE, S.A.');
+      expect(cleanComposedText('NOV 2026 -- NOV 2026', null)).toBe('NOV 2026');
+      expect(cleanComposedText('   ', null)).toBeNull();
+    });
+
+    it('mapper stores the cleaned description and merchant', () => {
+      const tx = mapFintableTransaction({
+        id: 'tx_clean',
+        date: '2026-12-11',
+        amount: '-150.00',
+        description: 'Factura 77 -- ACME COSTRUZIONI SRL -- FORNITORE ALFA SL',
+        merchant: 'FORNITORE ALFA SL -- ACME COSTRUZIONI SRL',
+        raw: { debtorName: 'ACME COSTRUZIONI SRL', remittanceInformationUnstructuredArray: ['Factura   77'] },
+      });
+      expect(tx.description).toBe('Factura 77 -- FORNITORE ALFA SL');
+      // no creditorName in raw: merchant fallback, without our own name
+      expect(tx.counterpartyName).toBe('FORNITORE ALFA SL');
+      expect(extractBankDetails(tx.raw).remittance_information).toBe('Factura 77');
+    });
+
+    it('keeps the cleaned original when only our own name is there', () => {
+      const tx = mapFintableTransaction({
+        id: 'tx_own',
+        date: '2026-12-11',
+        amount: '-1',
+        description: 'ACME COSTRUZIONI SRL',
+        raw: { debtorName: 'ACME COSTRUZIONI SRL' },
+      });
+      expect(tx.description).toBe('ACME COSTRUZIONI SRL');
+    });
+
+    it('description without raw: only whitespace is cleaned', () => {
+      const tx = mapFintableTransaction({ id: 't', date: '2026-12-11', amount: '-1', description: ' AMAZON   EU  ' });
+      expect(tx.description).toBe('AMAZON EU');
     });
   });
 });

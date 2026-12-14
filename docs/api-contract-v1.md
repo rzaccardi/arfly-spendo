@@ -283,8 +283,17 @@ Note:
 - **Movimenti vecchi:** i movimenti salvati prima del rilascio non hanno il payload finché non vengono
   riallineati (`npm run realign:raw`, a cura di Spendo); fino ad allora `bank_details` è tutto `null`
   tranne `direction`. Dopo il riallineamento `updated_at` cambia.
+- **Pulizia dei testi prima del salvataggio:** `description`, `counterparty_name`, la causale e gli
+  altri testi sono normalizzati: spazi multipli e di riempimento ridotti a uno, spazi strani e caratteri
+  di controllo tolti, Unicode NFC. Nella `description` composta da Fintable (`causale -- nome -- nome`)
+  vengono tolti i pezzi vuoti o ripetuti e il nome del titolare del conto, quando la banca lo indica;
+  il testo della banca non viene riscritto, quindi TRN e causale restano dentro.
+  Esempio: `Factura 77 -- ACME COSTRUZIONI SRL -- FORNITORE ALFA SL` → `Factura 77 -- FORNITORE ALFA SL`.
+  Il payload originale resta intatto in `raw`.
 - **Retrocompatibilità:** nessun campo è stato rimosso o rinominato; i client che ignorano le chiavi
-  sconosciute non devono cambiare nulla. Il CSV non cambia.
+  sconosciute non devono cambiare nulla. Cambia solo il contenuto di `description` e
+  `counterparty_name` come descritto sopra (chi cerca sottostringhe deve tollerare spazi singoli al posto
+  di quelli multipli). Il CSV ha le stesse colonne.
 - **`include=raw`:** aggiunge `raw`, l'oggetto transazione di Fintable così come salvato, con il payload
   della banca in `raw.raw` (forma GoCardless/Berlin Group o Plaid, non normalizzata e soggetta a
   cambiare con il provider). Usarlo per diagnosi o campi non ancora mappati, non come contratto stabile.
