@@ -2,13 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type postgres from 'postgres';
 import type { Db } from '../../src/db/client.js';
-import { tenants, transactions } from '../../src/db/schema.js';
+import { bankAccounts, tenants, transactions } from '../../src/db/schema.js';
 import { realignTransactionsRaw } from '../../src/domain/realign-raw.js';
 import { FintableClient } from '../../src/providers/fintable/client.js';
 import { createFintableProvider } from '../../src/providers/fintable/adapter.js';
 import { buildTestApp, createTenantApp, createTestDb, seedAccountWithTx } from '../helpers.js';
 
 const SUPPLIER_IBAN = 'ES9121000418450200051332';
+
+const OWN_ACCOUNT_IBAN = 'IT60X0542811101000000123456';
 
 describe('realign raw + /v1 bank_details', () => {
   let db: Db;
@@ -29,6 +31,8 @@ describe('realign raw + /v1 bank_details', () => {
     tenantId = t.tenant.id;
     apiKey = t.apiKey;
     seeded = await seedAccountWithTx(db, tenantId, { amount: '-25.50' });
+    await db.update(tenants).set({ legalName: 'ACME COSTRUZIONI SRL' }).where(eq(tenants.id, tenantId));
+    await db.update(bankAccounts).set({ iban: OWN_ACCOUNT_IBAN }).where(eq(bankAccounts.id, seeded.account.id));
     app = await buildTestApp(db);
     await app.ready();
   });
@@ -113,6 +117,11 @@ describe('realign raw + /v1 bank_details', () => {
     expect(item.counterparty_iban).toBe(SUPPLIER_IBAN);
     expect(item.bank_details).toMatchObject({
       direction: 'debit',
+      // money out: we pay (tenant legal name + account IBAN, the bank sent no debtor), they receive
+      payer_name: 'Acme Costruzioni S.r.l.',
+      payer_iban: OWN_ACCOUNT_IBAN,
+      payee_name: 'Cafe Roma S.r.l.',
+      payee_iban: SUPPLIER_IBAN,
       remittance_information: 'Fattura 42',
       end_to_end_id: 'E2E-42',
       mandate_id: null,

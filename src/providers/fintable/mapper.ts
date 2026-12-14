@@ -70,6 +70,9 @@ export type TransactionBankDetails = {
   counterparty_name_source: 'structured' | 'remittance' | null;
   counterparty_iban: string | null;
   counterparty_bic: string | null;
+  /** Our own side as the bank reports it (debtor on money out, creditor on money in) */
+  own_name: string | null;
+  own_iban: string | null;
   ultimate_counterparty_name: string | null;
   remittance_information: string | null;
   remittance_information_structured: string | null;
@@ -308,6 +311,8 @@ export function extractBankDetails(fintableTx: unknown, amount?: string | null):
   const side = out ? 'creditor' : 'debtor';
   const account = asRecord(p[`${side}Account`] ?? p[`${side}_account`]);
   const agent = p[`${side}Agent`] ?? p[`${side}_agent`];
+  const ownSide = out ? 'debtor' : 'creditor';
+  const ownAccount = asRecord(p[`${ownSide}Account`] ?? p[`${ownSide}_account`]);
 
   // Plaid fallback: counterparties[] / payment_meta
   const plaidCounterparty = Array.isArray(p.counterparties) ? asRecord(p.counterparties[0]) : {};
@@ -336,6 +341,8 @@ export function extractBankDetails(fintableTx: unknown, amount?: string | null):
     counterparty_name_source: structuredName ? 'structured' : parsed ? 'remittance' : null,
     counterparty_iban: accountIdentifier(account),
     counterparty_bic: agentBic(agent),
+    own_name: formatPartyName(partyName(p, ownSide)),
+    own_iban: accountIdentifier(ownAccount),
     ultimate_counterparty_name: formatPartyName(
       out
         ? cleanString(pick(p, 'ultimateCreditor', 'ultimate_creditor'))

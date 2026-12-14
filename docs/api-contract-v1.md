@@ -247,6 +247,8 @@ payload grezzo della banca (`?include=raw`) e ne ricava:
 | `counterparty_iban` | IBAN (o altro identificativo del conto) della controparte. **Uscita** (`amount` < 0) → conto del beneficiario (`creditorAccount`); **entrata** (`amount` > 0) → conto di chi paga (`debtorAccount`). Il lato opposto è il conto stesso e non viene mai usato. Senza spazi, maiuscolo |
 | `value_date` | data valuta della banca (`valueDate`) se presente, altrimenti come prima |
 | `bank_details.direction` | `debit` (uscita) o `credit` (entrata): dall'indicatore della banca se c'è, altrimenti dal segno di `amount` |
+| `bank_details.payer_name` / `bank_details.payer_iban` | chi **invia** i soldi: in un'uscita siamo noi, in un'entrata la controparte |
+| `bank_details.payee_name` / `bank_details.payee_iban` | chi **riceve** i soldi: in un'uscita la controparte, in un'entrata noi |
 | `bank_details.counterparty_name_source` | `structured` (campo della banca), `remittance` (estratto dalla causale, meno affidabile) o `null` |
 | `bank_details.counterparty_bic` | BIC della banca della controparte (`creditorAgent` / `debtorAgent`) |
 | `bank_details.ultimate_counterparty_name` | beneficiario / ordinante effettivo (`ultimateCreditor` / `ultimateDebtor`) |
@@ -263,6 +265,12 @@ payload grezzo della banca (`?include=raw`) e ne ricava:
 | `bank_details.additional_information` | testo aggiuntivo libero della banca |
 | `bank_details.remittance_purpose` | la parte "PER …" di un bonifico italiano, estratta dalla causale (es. `SALDO FATTURA 154`) |
 | `bank_details.transaction_reference` | il TRN di un bonifico italiano, estratto dalla causale |
+
+**Chi paga e chi riceve.** Il nostro lato usa il nome che la banca indica per il titolare; se manca
+(es. UniCredit), il `legal_name` del tenant. L'IBAN è quello del payload, altrimenti quello del conto.
+Il lato della controparte coincide con `counterparty_name` / `counterparty_iban`. Un lato resta `null`
+quando la banca non lo dà (l'IBAN della controparte oggi non arriva da nessuna banca; commissioni e F24
+non hanno controparte).
 
 **Causale dei bonifici italiani.** Alcune banche (es. UniCredit via Enable Banking) non mandano la
 controparte in modo strutturato, ma la scrivono nella causale:
